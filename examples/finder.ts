@@ -511,8 +511,8 @@ let navigate: ((key: Key) => boolean) | null = null
  */
 const Finder = definePrimitive({
   name: "finder",
-  state: () => ({}),
-  api: () => ({}),
+  state: (): Record<string, never> => ({}),
+  api: (): Record<string, never> => ({}),
   slots: (part, Root) => ({
     Root,
     Keys: part("keys", {

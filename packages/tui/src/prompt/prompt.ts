@@ -191,7 +191,7 @@ function nextLineOf(input: TerminalInput) {
   const waits = reader
   input.resume()
   return new Promise<string | null>((resolve) => {
-    waits.waiting = resolve
+    waits.waiting = (line) => resolve(line)
   })
 }
 
