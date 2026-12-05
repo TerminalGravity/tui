@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+env:
+  # scriptc's content-addressed build cache, outside the checkout so it can be
+  # saved and restored between runs.
+  SCRIPTC_CACHE_DIR: ${{ github.workspace }}/../scriptc-cache
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -37,15 +42,48 @@ jobs:
       - run: pnpm --filter @tui/docs build
       - run: pnpm --filter @tui/docs test:routes
 
-  native:
+  native_shards:
+    name: native (${{ matrix.shard }}/3)
     runs-on: macos-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Needed to diff a pull request against its base.
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
           # No pnpm cache: the restored store loses the execute bit scriptc's TypeScript server needs.
       - run: pnpm install --frozen-lockfile
-      - run: pnpm coverage
-      - run: pnpm build:examples
+      - name: scriptc version
+        id: scriptc
+        run: echo "version=$(node -p "require('./node_modules/scriptc/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.SCRIPTC_CACHE_DIR }}
+          key: scriptc-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.scriptc.outputs.version }}-${{ hashFiles('pnpm-lock.yaml') }}-s${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: |
+            scriptc-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.scriptc.outputs.version }}-${{ hashFiles('pnpm-lock.yaml') }}-s${{ matrix.shard }}-
+      - name: Coverage
+        run: node scripts/examples.mjs coverage --shard ${{ matrix.shard }}/3
+      - name: Build examples
+        run: node scripts/examples.mjs build --shard ${{ matrix.shard }}/3 --changed-base "${{ github.event.pull_request.base.sha }}"
+
+  native:
+    name: native
+    needs: [native_shards]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        run: |
+          result="${{ needs.native_shards.result }}"
+          echo "native shards: $result"
+          test "$result" = "success"
