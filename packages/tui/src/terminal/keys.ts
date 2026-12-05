@@ -367,7 +367,19 @@ function createKeyReader() {
       if (pasting) {
         const close = chunk.indexOf(PASTE_END, index)
         if (close < 0) {
-          pasted += chunk.slice(index)
+          // The end marker can arrive in pieces: keep its longest start for the next read.
+          const tail = chunk.slice(index)
+          let keep = 0
+          for (let size = Math.min(PASTE_END.length - 1, tail.length); size > 0; size--) {
+            if (tail.endsWith(PASTE_END.slice(0, size))) {
+              keep = size
+              break
+            }
+          }
+          pasted += tail.slice(0, tail.length - keep)
+          if (keep > 0) {
+            held = tail.slice(tail.length - keep)
+          }
           break
         }
         keys.push(key("paste", pasted + chunk.slice(index, close)))

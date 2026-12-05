@@ -345,15 +345,16 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
     frame.redraw()
   }
 
-  /** Presses one key by its shortcut: `"down"`, `"enter"`, `"ctrl+k"`, `"x"`. */
+  /** Presses one key by its shortcut: `"down"`, `"enter"`, `"space"`, `"ctrl+k"`, `"x"`. */
   function press(shortcut: string) {
     const parts = shortcut.split("+")
     const name = parts[parts.length - 1]
-    const single = name.length === 1
+    const space = name === "space"
+    const single = space || name.length === 1
     return key({
       name: single ? "char" : (name as Key["name"]),
-      text: single ? name : "",
-      base: single ? (name === " " ? "space" : name.toLowerCase()) : name,
+      text: single ? (space ? " " : name) : "",
+      base: single ? (space || name === " " ? "space" : name.toLowerCase()) : name,
       event: "press",
       ctrl: parts.includes("ctrl"),
       alt: parts.includes("alt"),
@@ -447,6 +448,21 @@ function runApp(options: AppOptions) {
   let ticker: ReturnType<typeof setTimeout> | null = null
   let animator: ReturnType<typeof setTimeout> | null = null
   let due = 0
+  let stoppedWith: number | null = null
+  let awaiting = false
+  let settleDone: ((code: number) => void) | null = null
+  const completion = new Promise<number>((resolve) => {
+    settleDone = resolve
+  })
+
+  /** Settles `done` once, with the code the app stopped with. */
+  function finish(code: number) {
+    if (stoppedWith !== null) {
+      return
+    }
+    stoppedWith = code
+    settleDone?.(code)
+  }
 
   function measure(now: number) {
     let count = 0
@@ -529,7 +545,7 @@ function runApp(options: AppOptions) {
    * Gives the terminal back, and leaves an inline app's last frame on screen: drawn again first,
    * so a change made just before, like a prompt's answer, is in it.
    */
-  function stop() {
+  function release() {
     if (ticker) {
       clearTimeout(ticker)
       ticker = null
@@ -544,15 +560,44 @@ function runApp(options: AppOptions) {
     terminal = null
   }
 
+  function stop() {
+    release()
+    finish(0)
+  }
+
   function exit(code = 0) {
-    stop()
+    release()
+    finish(code)
     process.exit(code)
+  }
+
+  /**
+   * An unhandled Ctrl+C: the process exits at once, unless the app's end is awaited, in which
+   * case the caller gets to clean up and the process keeps the interrupt's code.
+   */
+  function interrupt(code: number) {
+    release()
+    finish(code)
+    if (awaiting) {
+      process.exitCode = code
+    } else {
+      process.exit(code)
+    }
   }
 
   const app = {
     frame: loop.frame,
     stop,
     exit,
+    /**
+     * A promise that settles when the app stops, with the code it stopped with: 0 for `stop`,
+     * `exit`'s code, or 130 for an unhandled Ctrl+C. Calling it takes over Ctrl+C: the terminal
+     * is given back and the promise settles, instead of the process exiting at once.
+     */
+    done: () => {
+      awaiting = true
+      return completion
+    },
     redraw: () => loop.frame.redraw(),
     /** Draws now what changed, instead of on the next turn of the event loop. */
     settle: paint,
@@ -593,7 +638,7 @@ function runApp(options: AppOptions) {
         return
       }
       if (matchesShortcut(item, "ctrl+c")) {
-        exit(130)
+        interrupt(130)
       } else if (matchesShortcut(item, "ctrl+z")) {
         terminal?.suspend()
       }
@@ -695,7 +740,7 @@ function createTestApp(
     frame: loop.frame,
     /** Sends what the terminal would: `"\r"`, `"\x1b[B"`, a bracketed paste. */
     input,
-    /** Presses one key by its shortcut: `"down"`, `"enter"`, `"ctrl+k"`, `"x"`. */
+    /** Presses one key by its shortcut: `"down"`, `"enter"`, `"space"`, `"ctrl+k"`, `"x"`. */
     press(shortcut: string) {
       loop.press(shortcut)
       settle()
