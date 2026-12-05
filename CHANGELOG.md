@@ -1,8 +1,21 @@
 # Changelog
 
-## 0.2.0
+## 0.2.1
 
 <!-- release:start -->
+
+### Fixes
+
+- **Apps**: the app object from `runApp` has `done()`, a promise that settles with the app's exit code when it stops: `0` for `stop()`, the code given to `exit()`, or `130` for an unhandled Ctrl+C. Awaiting it lets an unhandled Ctrl+C stop the app and return control to the caller instead of exiting the process.
+- **Input**: a bracketed paste whose end marker is split across reads now ends correctly, so keys typed after the paste are not read as pasted text.
+- **Markdown**: quotes and lists nest up to 16 levels. Deeper input is laid out as text instead of exhausting the stack.
+- **Testing**: `press("space")` sends the key a terminal sends for Space: `name: "char"`, `text: " "`, and `base: "space"`.
+- **Text**: `wrap("")` returns no lines. Text made only of line breaks keeps its empty lines.
+- **Textarea**: typing at the start of text that begins with a line break inserts the character before it.
+
+<!-- release:end -->
+
+## 0.2.0
 
 The first release of tui, a TypeScript library for fast terminal apps that compile to native executables with scriptc. tui is experimental, and its API will change before 1.0.
 
@@ -16,5 +29,3 @@ The first release of tui, a TypeScript library for fast terminal apps that compi
 - **Drawing**: Markdown laid out to a width, canvases, braille dots, shaders, charts, images, meters, and sparklines, with `split`, `inset`, and `center` for layout.
 - **Motion and long lists**: springs, transitions, and easings over the next frames, and `createFilter` for matching lines in a long list.
 - **Text**: `widthOf`, `wrap`, and `truncate` with Unicode 17 widths.
-
-<!-- release:end -->
