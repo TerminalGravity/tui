@@ -13,6 +13,12 @@
 - **Text**: `wrap("")` returns no lines. Text made only of line breaks keeps its empty lines.
 - **Textarea**: typing at the start of text that begins with a line break inserts the character before it.
 
+### Contributors
+
+- @gerardbalaoro
+- @dev-dami
+- @aloki-alok
+
 <!-- release:end -->
 
 ## 0.2.0
