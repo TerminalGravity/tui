@@ -38,6 +38,27 @@ test("a paste is one key, across reads, and never acts", () => {
   assert.equal(after.text, "y")
 })
 
+test("a paste's end marker is recognized across reads, wherever it is split", () => {
+  const prefix = "\x1b[200~two\r\nlines"
+  const marker = "\x1b[201~"
+  const input = prefix + marker + "tail"
+  for (let split = prefix.length; split <= prefix.length + marker.length; split++) {
+    const reader = createKeyReader()
+    const keys = [...reader.read(input.slice(0, split)), ...reader.read(input.slice(split))]
+    const paste = keys.find((key) => key.name === "paste")
+    assert.ok(paste, `a paste from a split at ${split}`)
+    assert.equal(paste.text, "two\r\nlines", `the paste's text from a split at ${split}`)
+    assert.equal(
+      keys
+        .filter((key) => key.name === "char")
+        .map((key) => key.text)
+        .join(""),
+      "tail",
+      `the keys after the paste from a split at ${split}`,
+    )
+  }
+})
+
 test("only a key alone in its read is a keystroke of its own", () => {
   assert.equal(read("y")[0].alone, true)
   assert.ok(read("yes\r").every((key) => !key.alone))

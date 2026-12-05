@@ -49,7 +49,20 @@ runApp({
 | `mouse`    | `boolean`                             | Takes the mouse on the alternate screen.                                                |
 | `agent`    | `AppAgent`                            | Lets AI agents use the app. `agentServer` from `tui/agent` makes one.                   |
 
-`runApp` returns an app object with `frame`, `stop()`, `exit(code?)`, `redraw()`, `settle()`, `press(shortcut)`, `type(text)`, and `screen()`.
+`runApp` returns an app object with `frame`, `stop()`, `exit(code?)`, `done()`, `redraw()`, `settle()`, `press(shortcut)`, `type(text)`, and `screen()`.
+
+`done()` returns a promise that settles when the app stops, with its code: 0 for `stop()`, the code given to `exit`, or 130 for an unhandled Ctrl+C. Awaiting it hands an unhandled Ctrl+C to the caller: the terminal is given back, the promise settles, and the process exits with 130 when the caller is done. Without `done()`, an unhandled Ctrl+C exits the process at once with code 130.
+
+```ts
+import { runApp, text } from "tui"
+
+const app = runApp({
+  view: (frame) => text(frame, 0, 0, "Press Ctrl+C to stop."),
+})
+
+const code = await app.done()
+console.log(`The app stopped with ${code}. The terminal is back.`)
+```
 
 `output` takes any writable stream, such as `process.stderr`. The app reads its size, and whether it is a terminal, from that stream: pass `process.stderr` to keep stdout free for data another program reads. `input` takes a stream with the same shape as `process.stdin`.
 
@@ -57,22 +70,22 @@ runApp({
 
 `createTestApp(options)` runs the same app on a screen of its own, with nothing written to the terminal. It takes every `runApp` option plus `columns` (default 80), `rows` (default 24), and `graphics` (draw images as a terminal with the kitty graphics protocol would get them).
 
-| Method                   | Description                                                              |
-| ------------------------ | ------------------------------------------------------------------------ |
-| `input(data)`            | Sends raw terminal input, such as `"\r"` or a bracketed paste.           |
-| `press(shortcut)`        | Presses one key by its shortcut: `"down"`, `"enter"`, `"ctrl+k"`, `"x"`. |
-| `type(text)`             | Types text one keystroke at a time.                                      |
-| `screen()`               | The screen as lines of text, without trailing spaces.                    |
-| `find(text)`             | The cell where some text starts, or `null`.                              |
-| `cell(x, y)`             | One cell's text, colors, attributes, and link.                           |
-| `click(x, y)`            | Clicks the left button on a cell, counted from 0 at the top left.        |
-| `wheel(x, y, direction)` | Turns the wheel once over a cell, `"up"` or `"down"`.                    |
-| `advance(ms)`            | Moves the app's clock and draws the frame a timer would.                 |
-| `resize(columns, rows)`  | Changes the screen's size.                                               |
-| `focused()`              | The id of the part with the focus.                                       |
-| `copied()`               | What the app put on the clipboard, oldest first.                         |
-| `graphics()`             | What images sent the terminal, and empties it.                           |
-| `settle()`               | Draws now what changed.                                                  |
+| Method                   | Description                                                                         |
+| ------------------------ | ----------------------------------------------------------------------------------- |
+| `input(data)`            | Sends raw terminal input, such as `"\r"` or a bracketed paste.                      |
+| `press(shortcut)`        | Presses one key by its shortcut: `"down"`, `"enter"`, `"space"`, `"ctrl+k"`, `"x"`. |
+| `type(text)`             | Types text one keystroke at a time.                                                 |
+| `screen()`               | The screen as lines of text, without trailing spaces.                               |
+| `find(text)`             | The cell where some text starts, or `null`.                                         |
+| `cell(x, y)`             | One cell's text, colors, attributes, and link.                                      |
+| `click(x, y)`            | Clicks the left button on a cell, counted from 0 at the top left.                   |
+| `wheel(x, y, direction)` | Turns the wheel once over a cell, `"up"` or `"down"`.                               |
+| `advance(ms)`            | Moves the app's clock and draws the frame a timer would.                            |
+| `resize(columns, rows)`  | Changes the screen's size.                                                          |
+| `focused()`              | The id of the part with the focus.                                                  |
+| `copied()`               | What the app put on the clipboard, oldest first.                                    |
+| `graphics()`             | What images sent the terminal, and empties it.                                      |
+| `settle()`               | Draws now what changed.                                                             |
 
 Each key is drawn before the next one is sent, as a terminal would show it.
 

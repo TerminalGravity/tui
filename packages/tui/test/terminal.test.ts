@@ -99,6 +99,39 @@ test("an app draws on the stream it's given, such as stderr", () => {
   assert.match(drawn, /\x1b\[\?1049l/, "and given back")
 })
 
+test("done settles when the app stops, so cleanup runs after the terminal is back", async () => {
+  const stream = fakeTerminal()
+  const app = runApp({
+    output: stream.output,
+    input: stream.input,
+    view: (frame) => text(frame, 0, 0, "hello"),
+  })
+  const done = app.done()
+  app.stop()
+  assert.equal(await done, 0)
+  assert.equal(stream.raw(), false, "raw mode is given back before the promise settles")
+})
+
+test("an app that awaits done handles an unhandled Ctrl+C", async () => {
+  const stream = fakeTerminal()
+  const app = runApp({
+    output: stream.output,
+    input: stream.input,
+    view: (frame) => text(frame, 0, 0, "hello"),
+  })
+  const done = app.done()
+  const previous = process.exitCode
+  try {
+    stream.send("\x03")
+    assert.equal(await done, 130)
+    assert.equal(process.exitCode, 130)
+  } finally {
+    process.exitCode = previous
+  }
+  assert.equal(stream.raw(), false, "raw mode is given back")
+  assert.match(stream.text(), /\x1b\[\?1049l/, "the alternate screen is given back")
+})
+
 test("giving back a stream with the mouse and key events puts every mode back", () => {
   const stream = fakeTerminal()
   const app = runApp({

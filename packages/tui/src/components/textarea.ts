@@ -197,7 +197,7 @@ const Textarea = definePrimitive({
       if (key.name === "paste") {
         return insert(key.text.replace(/\r\n|\r/g, "\n").replace(/\t/g, "  "), "input-change")
       }
-      const lineStart = value.lastIndexOf("\n", cursor - 1) + 1
+      const lineStart = cursor === 0 ? 0 : value.lastIndexOf("\n", cursor - 1) + 1
       const found = value.indexOf("\n", cursor)
       const lineEnd = found < 0 ? value.length : found
       const ctrlLetter = (letter: string) =>

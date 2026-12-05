@@ -44,6 +44,8 @@ const QUOTE_LINE = /^ {0,3}> ?(.*)$/
 const ITEM = /^( {0,12})([-*+]|\d{1,9}[.)])(\s+(.*))?$/
 const TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
 const BULLETS = ["•", "◦", "▪"]
+// Deeper quotes and list items are laid out as text: hostile input must not exhaust the stack.
+const MAX_NESTING = 16
 
 /** Adds `items` to the end of `list`, one at a time. */
 function append<T>(list: T[], items: readonly T[]) {
@@ -424,8 +426,22 @@ function createMarkdown(styles: Styles, theme: Theme = defaultTheme) {
     return out
   }
 
-  function blocks(source: readonly string[], columns: number, depth: number): Line[] {
+  function blocks(
+    source: readonly string[],
+    columns: number,
+    depth: number,
+    nesting = depth,
+  ): Line[] {
     const out: Line[] = []
+    if (nesting >= MAX_NESTING) {
+      // Lay the rest out as text, markers and all, so the words still show.
+      for (const part of paragraphs(source)) {
+        const pieces: Piece[] = []
+        inline(part, 0, pieces)
+        append(out, flow(pieces, columns))
+      }
+      return out
+    }
     // Blocks are a blank row apart; inside a list item, only where the source had a blank line.
     let blank = false
     const gap = () => {
@@ -483,7 +499,7 @@ function createMarkdown(styles: Styles, theme: Theme = defaultTheme) {
         }
         gap()
         const bar = { text: "│ ", style: styleOf(MUTED) }
-        const inner = blocks(body, columns - 2, depth).map((row) =>
+        const inner = blocks(body, columns - 2, depth, nesting + 1).map((row) =>
           row.map((span) => ({
             text: span.text,
             style: span.style === 0 ? styleOf(MUTED) : span.style,
@@ -533,7 +549,7 @@ function createMarkdown(styles: Styles, theme: Theme = defaultTheme) {
             index++
           }
           const width = widthOf(marker) + 1
-          const inner = blocks(body, columns - width, depth + 1)
+          const inner = blocks(body, columns - width, depth + 1, nesting + 1)
           append(
             out,
             prefixed(

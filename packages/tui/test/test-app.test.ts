@@ -1,8 +1,27 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { createTestApp, drawShader, Listbox, rgb, ScrollArea, split, text } from "../src/index.ts"
+import {
+  createKeyReader,
+  createTestApp,
+  drawShader,
+  type Key,
+  Listbox,
+  rgb,
+  ScrollArea,
+  split,
+  text,
+} from "../src/index.ts"
 
 const fruits = ["apple", "banana", "cherry"].map((value) => ({ value, label: value }))
+
+const keyShape = (key: Key) => ({
+  name: key.name,
+  text: key.text,
+  base: key.base,
+  ctrl: key.ctrl,
+  alt: key.alt,
+  shift: key.shift,
+})
 
 test("a test app clicks what it finds on the screen, and turns the wheel", () => {
   const picked: string[] = []
@@ -36,6 +55,25 @@ test("a test app clicks what it finds on the screen, and turns the wheel", () =>
   app.wheel(15, 1, "up")
   assert.deepEqual(scrolled, [1, 2, 1])
   assert.equal(app.find("line 1")?.x, 12)
+})
+
+test("press sends Space as a terminal does, with its modifiers", () => {
+  const pressed: Key[] = []
+  const app = createTestApp({
+    columns: 10,
+    rows: 2,
+    view: (frame) => text(frame, 0, 0, "space"),
+    keys: (key) => {
+      pressed.push(key)
+      return true
+    },
+  })
+  app.press("space")
+  app.press("ctrl+space")
+  app.press("shift+space")
+  const reader = createKeyReader()
+  const real = [" ", "\x00", "\x1b[32;2u"].map((input) => keyShape(reader.read(input)[0]))
+  assert.deepEqual(pressed.map(keyShape), real)
 })
 
 test("find counts wide characters as the two cells they take", () => {

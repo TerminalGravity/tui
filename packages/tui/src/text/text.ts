@@ -131,10 +131,14 @@ function widthOf(text: string, ambiguousWidth: number = 1): NoThrow<number> {
 /**
  * `text` in lines of at most `columns`, broken at spaces where it can and inside a word only when
  * the word is longer than a line. Its own line breaks start new lines, and a tab is a space. A
- * character wider than `columns` goes on a line by itself.
+ * character wider than `columns` goes on a line by itself. Empty text has no lines; text made only
+ * of line breaks keeps its empty lines.
  * @experimental
  */
 function wrap(text: string, columns: number, ambiguousWidth: number = 1) {
+  if (text === "") {
+    return []
+  }
   const room = Math.max(1, columns)
   const lines: string[] = []
   for (const paragraph of text.split("\n")) {

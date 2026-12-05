@@ -85,6 +85,13 @@ test("code blocks keep their spaces and break anywhere; tables fit their width",
   ])
 })
 
+test("deeply nested quotes and lists lay their words out instead of overflowing", () => {
+  for (const marker of ["> ", "- "]) {
+    const lines = markdown.lines(marker.repeat(5000) + "hello", 80)
+    assert.ok(rows(lines).join(" ").includes("hello"), JSON.stringify(marker))
+  }
+})
+
 test("a source is laid out once for each width", () => {
   const source = "Some **text**"
   assert.equal(markdown.lines(source, 30), markdown.lines(source, 30))
