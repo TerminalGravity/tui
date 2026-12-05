@@ -1,0 +1,37 @@
+{
+  "name": "tui-sdk",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.15.1",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc -p packages/tui",
+    "test": "node --test packages/tui/test/*.test.ts",
+    "format": "oxfmt --check",
+    "format:write": "oxfmt",
+    "coverage": "scriptc coverage examples/hello.ts --fail-on dynamic && scriptc coverage examples/keys.ts --fail-on dynamic && scriptc coverage examples/picker.ts --fail-on dynamic && scriptc coverage examples/agent.ts --fail-on dynamic && scriptc coverage examples/prompt.ts --fail-on dynamic && scriptc coverage examples/chat.ts --fail-on dynamic && scriptc coverage examples/table.ts --fail-on dynamic && scriptc coverage examples/motion.ts --fail-on dynamic && scriptc coverage examples/image.ts --fail-on dynamic && scriptc coverage examples/shader.ts --fail-on dynamic && scriptc coverage examples/logs.ts --fail-on dynamic && scriptc coverage examples/glide.ts --fail-on dynamic && scriptc coverage examples/ember.ts --fail-on dynamic && scriptc coverage examples/assistant.ts --fail-on dynamic && scriptc coverage examples/dashboard.ts --fail-on dynamic && scriptc coverage examples/globe.ts --fail-on dynamic && scriptc coverage examples/driven.ts --fail-on dynamic && scriptc coverage examples/earth.ts --fail-on dynamic && scriptc coverage examples/maze.ts --fail-on dynamic && scriptc coverage examples/fluid.ts --fail-on dynamic && scriptc coverage examples/rendering.ts --fail-on dynamic && scriptc coverage examples/layout.ts --fail-on dynamic && scriptc coverage examples/finder.ts --fail-on dynamic && scriptc coverage examples/deploy.ts --fail-on dynamic && scriptc coverage examples/agent-chat.ts --fail-on dynamic && scriptc coverage examples/million.ts --fail-on dynamic && scriptc coverage examples/fireworks.ts --fail-on dynamic && scriptc coverage examples/ridgeline.ts --fail-on dynamic && scriptc coverage examples/koi.ts --fail-on dynamic && scriptc coverage examples/graph.ts --fail-on dynamic && scriptc coverage examples/runner.ts --fail-on dynamic && scriptc coverage examples/regions.ts --fail-on dynamic && scriptc coverage examples/rollout.ts --fail-on dynamic && scriptc coverage examples/desktop.ts --fail-on dynamic && scriptc coverage examples/trace.ts --fail-on dynamic && scriptc coverage examples/radar.ts --fail-on dynamic && scriptc coverage examples/shooter.ts --fail-on dynamic && scriptc coverage examples/ink.ts --fail-on dynamic && scriptc coverage examples/components.ts --fail-on dynamic && scriptc coverage examples/markdown.ts --fail-on dynamic && scriptc coverage examples/prompts.ts --fail-on dynamic && scriptc coverage examples/events.ts --fail-on dynamic && scriptc coverage examples/unicode.ts --fail-on dynamic",
+    "build:hello": "scriptc build examples/hello.ts -o build/hello",
+    "build:picker": "scriptc build examples/picker.ts -o build/picker",
+    "build:prompt": "scriptc build examples/prompt.ts -o build/prompt",
+    "build:chat": "scriptc build examples/chat.ts -o build/chat",
+    "build:examples": "pnpm build:hello && scriptc build examples/keys.ts -o build/keys && pnpm build:picker && pnpm build:prompt && pnpm build:chat && scriptc build examples/agent.ts -o build/agent && scriptc build examples/table.ts -o build/table && scriptc build examples/motion.ts -o build/motion && scriptc build examples/image.ts -o build/image && scriptc build examples/shader.ts -o build/shader && scriptc build examples/logs.ts -o build/logs && scriptc build examples/glide.ts -o build/glide && scriptc build examples/ember.ts -o build/ember && scriptc build examples/assistant.ts -o build/assistant && scriptc build examples/dashboard.ts -o build/dashboard && scriptc build examples/globe.ts -o build/globe && scriptc build examples/driven.ts -o build/driven && scriptc build examples/earth.ts -o build/earth && scriptc build examples/maze.ts -o build/maze && scriptc build examples/fluid.ts -o build/fluid && scriptc build examples/rendering.ts -o build/rendering && scriptc build examples/layout.ts -o build/layout && scriptc build examples/finder.ts -o build/finder && scriptc build examples/deploy.ts -o build/deploy && scriptc build examples/agent-chat.ts -o build/agent-chat && scriptc build examples/million.ts -o build/million && scriptc build examples/fireworks.ts -o build/fireworks && scriptc build examples/ridgeline.ts -o build/ridgeline && scriptc build examples/koi.ts -o build/koi && scriptc build examples/graph.ts -o build/graph && scriptc build examples/runner.ts -o build/runner && scriptc build examples/regions.ts -o build/regions && scriptc build examples/rollout.ts -o build/rollout && scriptc build examples/desktop.ts -o build/desktop && scriptc build examples/trace.ts -o build/trace && scriptc build examples/radar.ts -o build/radar && scriptc build examples/shooter.ts -o build/shooter && scriptc build examples/ink.ts -o build/ink && scriptc build examples/components.ts -o build/components && scriptc build examples/markdown.ts -o build/markdown && scriptc build examples/prompts.ts -o build/prompts && scriptc build examples/events.ts -o build/events && scriptc build examples/unicode.ts -o build/unicode",
+    "bench": "node benchmarks/render.ts",
+    "bench:parts": "node benchmarks/parts.ts",
+    "bench:node-vs-native": "node benchmarks/node-vs-native.ts",
+    "generate:width": "node scripts/generate-width.mjs",
+    "lint": "oxlint --deny-warnings packages examples benchmarks scripts apps/docs/src apps/docs/snippets apps/docs/scripts",
+    "docs:build": "pnpm --filter @tui/docs build",
+    "docs:typecheck": "pnpm --filter @tui/docs typecheck && pnpm --filter @tui/docs typecheck:snippets",
+    "docs:test": "pnpm --filter @tui/docs test && pnpm --filter @tui/docs test:routes"
+  },
+  "devDependencies": {
+    "@scriptc/types": "0.5.0",
+    "@types/node": "24.10.1",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "scriptc": "0.5.0",
+    "typescript": "7.0.2"
+  }
+}

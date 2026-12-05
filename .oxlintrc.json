@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn",
+    "perf": "warn"
+  },
+  "rules": {
+    "curly": "error",
+    "no-unused-vars": "error"
+  },
+  "env": {
+    "node": true,
+    "es2024": true
+  },
+  "overrides": [
+    {
+      "files": ["**/test/**"],
+      "rules": {
+        "no-control-regex": "off"
+      }
+    }
+  ]
+}

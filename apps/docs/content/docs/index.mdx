@@ -1,0 +1,112 @@
+---
+title: Introduction
+description: Terminal apps, written in TypeScript and compiled to native executables with scriptc.
+type: overview
+---
+
+tui is a TypeScript library for terminal apps. You write the app once: it runs on Node.js 24 or later while you work on it, and [scriptc](https://www.npmjs.com/package/scriptc) compiles the same file to one native executable that starts in 2 ms, with less memory and a smaller binary than Node.js. Everything below is running in your browser, from the files in the repository's `examples` directory.
+
+<Gallery rows={32} />
+
+## How an app works
+
+An app is a view: a function that draws the whole screen from your state. tui calls it for each frame that changed, routes keys and clicks to the part that has the focus, and writes only the cells that moved.
+
+```ts
+import { runApp, text } from "tui"
+
+let count = 0
+
+runApp({
+  view: (frame) => {
+    text(frame, 1, 1, `Count: ${count}`, frame.theme.heading)
+    text(frame, 1, 2, "Press + or - to change it. Ctrl+C quits.", frame.theme.muted)
+  },
+  keys: (key) => {
+    if (key.name !== "char") {
+      return false
+    }
+    if (key.text === "+") {
+      count++
+      return true
+    }
+    if (key.text === "-") {
+      count--
+      return true
+    }
+    return false
+  },
+})
+```
+
+<LiveExample
+  name="counter"
+  rows={4}
+  title="node counter.ts"
+  caption="Running in your browser. Click it, then press + or -."
+/>
+
+## Compiled to native
+
+The file above runs with `node counter.ts`. `npx scriptc build counter.ts -o counter` turns it into one executable with no runtime to install, and the same terminal behavior.
+
+<Measures />
+
+See [Performance](/docs/guides/performance) for how these are measured.
+
+## Built for agents
+
+Agents write most new code, check it, and use the software too. tui is built for all three:
+
+- **Writing it.** Every page of these docs is also Markdown: add `.md` to its address, or start from [llms.txt](/llms.txt). `scriptc coverage` names each line that won't compile to native code, and why.
+- **Checking it.** `createTestApp` runs an app with no terminal. A test presses keys, clicks, and reads the screen back as text. See [Testing](/docs/guides/testing).
+- **Using it.** One line makes an app an MCP server: an agent lists every component on screen, with its state, and acts on it by name. See [Agents](/docs/guides/agents).
+
+> tui is experimental. Its API will change before 1.0.
+
+## What's in it
+
+<Cards>
+  <Card href="/docs/concepts/components" title="Components">
+    Listbox, CheckboxGroup, Tabs, Table, Input, Textarea, Dialog, and ScrollArea, drawn every frame
+    from your state.
+  </Card>
+  <Card href="/docs/guides/graphics" title="Shaders and images">
+    A color for every pixel, two to a cell, and images in kitty, Ghostty, and half blocks.
+  </Card>
+  <Card href="/docs/guides/motion" title="Motion">
+    Springs, transitions, and easings that move a number over the next frames.
+  </Card>
+  <Card href="/docs/guides/long-lists" title="Long lists">
+    A million lines, filtered as you type a few milliseconds a frame.
+  </Card>
+  <Card href="/docs/guides/games" title="Games">
+    Sprites, tilemaps, a camera, collision, and a fixed step.
+  </Card>
+  <Card href="/docs/guides/prompts" title="Prompts">
+    Text, select, confirm, spinner, and progress below the cursor.
+  </Card>
+  <Card href="/docs/concepts/input" title="Keys and mouse">
+    Modifiers, the kitty keyboard protocol, whole pastes, clicks, and the wheel.
+  </Card>
+  <Card href="/docs/reference/text" title="Unicode">
+    Unicode 17 widths for wide characters, emoji sequences, flags, and combining marks.
+  </Card>
+</Cards>
+
+## Next steps
+
+<Cards>
+  <Card href="/docs/installation" title="Install tui">
+    One package, no runtime dependencies.
+  </Card>
+  <Card href="/docs/quick-start" title="Build your first app">
+    Build a chat from components, then build it and test it.
+  </Card>
+  <Card href="/docs/concepts/rendering-model" title="Read the rendering model">
+    How a frame is drawn, and what reaches the terminal.
+  </Card>
+  <Card href="/docs/reference/app" title="Look up an export">
+    Every export, with its options.
+  </Card>
+</Cards>

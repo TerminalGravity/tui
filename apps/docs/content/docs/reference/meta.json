@@ -1,0 +1,5 @@
+{
+  "title": "API Reference",
+  "pages": ["app", "cells", "text", "components", "drawing", "utilities"],
+  "defaultOpen": true
+}

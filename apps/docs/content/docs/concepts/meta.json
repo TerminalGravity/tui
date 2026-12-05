@@ -1,0 +1,5 @@
+{
+  "title": "Core Concepts",
+  "pages": ["rendering-model", "layout", "input", "components"],
+  "defaultOpen": true
+}

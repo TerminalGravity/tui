@@ -1,0 +1,14 @@
+{
+  "title": "Guides",
+  "pages": [
+    "motion",
+    "graphics",
+    "long-lists",
+    "games",
+    "testing",
+    "prompts",
+    "agents",
+    "performance"
+  ],
+  "defaultOpen": true
+}

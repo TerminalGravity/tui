@@ -1,0 +1,7 @@
+node_modules
+build
+packages/tui/dist
+packages/tui/scriptc
+.DS_Store
+packages/tui/README.md
+packages/tui/LICENSE

@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "semi": false,
+  "printWidth": 100,
+  "sortPackageJson": false,
+  "ignorePatterns": [
+    "pnpm-lock.yaml",
+    "packages/tui/src/text/width-data.ts",
+    "**/.next/**",
+    "**/.source/**",
+    "apps/docs/next-env.d.ts"
+  ]
+}

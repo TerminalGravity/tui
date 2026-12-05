@@ -1,0 +1,132 @@
+@import "@vercel/geistdocs/styles.css";
+@import "@wterm/react/css";
+
+@layer base {
+  :root {
+    --font-sans: var(--font-geist-sans);
+    --font-mono: var(--font-geist-mono);
+  }
+
+  body {
+    @apply bg-background-100 text-gray-1000;
+  }
+}
+
+@container (width < 1200px) {
+  #nd-page {
+    @apply px-6 pt-6;
+  }
+
+  #nd-page > [data-mobile-docs-bar] {
+    display: flex;
+  }
+
+  #nd-page [data-mobile-toc-trigger] {
+    width: 44px;
+    height: 44px;
+  }
+
+  #nd-page > div:has(> h1) {
+    padding-inline-end: 3.5rem;
+  }
+
+  #nd-page > div:has(> h1) + div,
+  #nd-page > div:has(> h1) + p + div {
+    margin-top: 0;
+  }
+}
+
+#nd-toc {
+  @apply text-gray-1000 md:pl-6;
+}
+
+#nd-toc a {
+  @apply text-gray-900 hover:text-gray-1000;
+}
+
+#nd-toc a[data-active="true"] {
+  @apply text-gray-1000;
+}
+
+/* Header lockup slash: follow the shared OG card geometry, scaled to the 18px logo. */
+header a[aria-label="Vercel Labs"] + div {
+  width: 6.2px;
+  height: 14.8px;
+  margin-left: 1px;
+  margin-right: -2.3px;
+  background-color: currentColor;
+  clip-path: polygon(83.1% 0, 100% 0, 18.3% 100%, 0 100%);
+}
+
+header a[aria-label="Vercel Labs"] + div > svg {
+  display: none;
+}
+
+/* The live terminals, in the site's own type and colors. */
+.wterm {
+  --term-fg: #ededed;
+  --term-bg: #000;
+  --term-cursor: #ededed;
+  --term-color-0: #1a1a1a;
+  --term-color-1: #ff6166;
+  --term-color-2: #62c073;
+  --term-color-3: #f2a20d;
+  --term-color-4: #52a8ff;
+  --term-color-5: #bf7af0;
+  --term-color-6: #0ac7b4;
+  --term-color-7: #ededed;
+  --term-color-8: #878787;
+  --term-color-9: #ff6166;
+  --term-color-10: #62c073;
+  --term-color-11: #f2a20d;
+  --term-color-12: #52a8ff;
+  --term-color-13: #bf7af0;
+  --term-color-14: #0ac7b4;
+  --term-color-15: #fff;
+  --term-font-family: var(--font-geist-mono), "Menlo", "Consolas", monospace;
+  box-shadow: none;
+}
+
+/* The homepage's showcase: smaller type, for more of a screen. */
+.showcase-terminal .wterm {
+  --term-font-size: 12px;
+  --term-row-height: 15px;
+}
+
+/* The examples page: three sizes of type, each smaller on a phone. */
+.showpiece-text .wterm {
+  --term-font-size: 12px;
+  --term-row-height: 15px;
+}
+
+.showpiece-mid .wterm {
+  --term-font-size: 10px;
+  --term-row-height: 12px;
+}
+
+.showpiece-fine .wterm {
+  --term-font-size: 8px;
+  --term-row-height: 10px;
+}
+
+@media (max-width: 640px) {
+  .showpiece-text .wterm {
+    --term-font-size: 9px;
+    --term-row-height: 11px;
+  }
+
+  .showpiece-mid .wterm {
+    --term-font-size: 7px;
+    --term-row-height: 9px;
+  }
+
+  .showpiece-fine .wterm {
+    --term-font-size: 6px;
+    --term-row-height: 8px;
+  }
+}
+
+/* The phone menu adds the repository's link after the nav, which already ends with it. */
+nav a[href="https://github.com/vercel-labs/tui"] + a[href="https://github.com/vercel-labs/tui"] {
+  display: none;
+}
