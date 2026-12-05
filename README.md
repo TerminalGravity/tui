@@ -12,7 +12,7 @@ Fast terminal apps in TypeScript, compiled to native.
 tui is a TypeScript library for terminal apps. `runApp` runs an app from a `view` function that draws the whole screen from your state, and tui handles keys, paste, the mouse, Unicode widths, and screen diffing. The same file runs on Node.js 24 or later and compiles to one native executable with [scriptc](https://www.npmjs.com/package/scriptc). tui is experimental, and its API will change before 1.0.
 
 <p align="center">
-  <img src=".github/media/showcase.gif" alt="Six example apps, one after another: fireworks over a city skyline, koi swimming in a pond, a ridgeline of request latency, a chat streaming a Markdown answer, a first-person shooter in a stone vault, and a globe of deploy regions" width="800">
+  <img src="https://raw.githubusercontent.com/vercel-labs/tui/main/.github/media/showcase.gif" alt="Six example apps, one after another: fireworks over a city skyline, koi swimming in a pond, a ridgeline of request latency, a chat streaming a Markdown answer, a first-person shooter in a stone vault, and a globe of deploy regions" width="800">
 </p>
 
 ## Installation

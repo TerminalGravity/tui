@@ -1,4 +1,13 @@
 {
   "title": "Documentation",
-  "pages": ["index", "installation", "quick-start", "concepts", "guides", "reference", "examples"]
+  "pages": [
+    "index",
+    "installation",
+    "quick-start",
+    "concepts",
+    "guides",
+    "reference",
+    "examples",
+    "changelog"
+  ]
 }
