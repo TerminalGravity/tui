@@ -1,0 +1,3079 @@
+import { execFile, spawn } from "node:child_process"
+import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs"
+import { cpus, homedir, hostname, loadavg, totalmem, uptime as osUptime } from "node:os"
+import {
+  type Color,
+  type StyleInput,
+  createChart,
+  createTestApp,
+  drawBox,
+  drawMeter,
+  drawShader,
+  drawSparkline,
+  type Frame,
+  type Key,
+  matchesShortcut,
+  type Rect,
+  rgb,
+  runApp,
+  split,
+  text,
+  truncate,
+} from "../packages/tui/src/index.ts"
+
+// macpulse: a live look at this Mac. CPU per core, GPU from the accelerator's own counters,
+// memory, power, network, the busiest processes, and a few facts worked out from it all.
+
+const HISTORY = 240
+const BLUE = "#52a8ff"
+const TEAL = "#0ac7b4"
+const GREEN = "#62c073"
+const AMBER = "#ffb224"
+const RED = "#ff6166"
+const PINK = "#ff87d7"
+const VIOLET = "#af87ff"
+const MUTED = "#8a8a8a"
+const FAINT = "#4a4a4a"
+const TEXT = "#ededed"
+
+function run(command: string, args: string[]) {
+  return new Promise<string>((resolve) => {
+    execFile(command, args, { maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+      resolve(error ? "" : String(stdout))
+    })
+  })
+}
+
+function pushHistory(list: number[], value: number) {
+  list.push(value)
+  if (list.length > HISTORY) {
+    list.shift()
+  }
+}
+
+// The last `count` values, with gaps in front, so the newest is always at the right edge.
+function recent(list: number[], count: number) {
+  const out: number[] = Array.from({ length: Math.max(0, count) }, () => Number.NaN)
+  const shown = Math.min(count, list.length)
+  for (let at = 0; at < shown; at++) {
+    out[count - shown + at] = list[list.length - shown + at] ?? Number.NaN
+  }
+  return out
+}
+
+function bytes(value: number, digits = 1) {
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"]
+  let at = 0
+  let n = value
+  while (Math.abs(n) >= 1024 && at < units.length - 1) {
+    n /= 1024
+    at++
+  }
+  return `${n.toFixed(at === 0 ? 0 : digits)} ${units[at]}`
+}
+
+function duration(seconds: number) {
+  const d = Math.floor(seconds / 86400)
+  const h = Math.floor((seconds % 86400) / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = Math.floor(seconds % 60)
+  return `${d ? `${d}d ` : ""}${h}h ${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`
+}
+
+function big(value: number) {
+  const names: [number, string][] = [
+    [1e18, "quintillion"],
+    [1e15, "quadrillion"],
+    [1e12, "trillion"],
+    [1e9, "billion"],
+    [1e6, "million"],
+    [1e3, "thousand"],
+  ]
+  for (const [size, name] of names) {
+    if (value >= size) {
+      return `${(value / size).toFixed(1)} ${name}`
+    }
+  }
+  return value.toFixed(0)
+}
+
+function heat(share: number) {
+  return share > 0.85 ? RED : share > 0.6 ? AMBER : share > 0.3 ? TEAL : GREEN
+}
+
+// --- What we know about the machine, read once.
+const info = {
+  chip: cpus()[0]?.model ?? "Unknown chip",
+  model: "Mac",
+  macos: "",
+  build: "",
+  host: hostname().replace(/\.local$/, ""),
+  gpuCores: 0,
+  display: "",
+  pixels: 0,
+  perf0: { name: "P", count: 0 },
+  perf1: { name: "E", count: 0 },
+  memory: totalmem(),
+  boot: Date.now() / 1000 - osUptime(),
+  /** How much memory the GPU may wire, and whether that's macOS's default or a set limit. */
+  gpuCap: 0,
+  gpuCapSet: false,
+}
+
+// --- What changes, sampled in the background.
+const state = {
+  cores: cpus().map(() => 0),
+  cpu: 0,
+  cpuHistory: [] as number[],
+  gpu: { device: 0, renderer: 0, tiler: 0, memory: 0, allocated: 0 },
+  gpuHistory: [] as number[],
+  rendererHistory: [] as number[],
+  mem: { used: 0, wired: 0, compressed: 0, cached: 0, swapUsed: 0, swapTotal: 0, swapping: 0 },
+  memHistory: [] as number[],
+  net: { rx: 0, tx: 0, rxTotal: 0, txTotal: 0 },
+  rxHistory: [] as number[],
+  txHistory: [] as number[],
+  battery: {
+    present: false,
+    percent: 0,
+    charging: false,
+    external: false,
+    watts: 0,
+    cycles: 0,
+    health: 0,
+    remaining: "",
+    adapter: 0,
+    mode: "",
+  },
+  wattHistory: [] as number[],
+  disk: { used: 0, total: 0, free: 0 },
+  procs: [] as AppUsage[],
+  processCount: 0,
+  load: loadavg(),
+  paused: false,
+  sortBy: "memory" as "memory" | "gpu" | "cpu",
+}
+
+// Shown values glide toward the sampled ones.
+const shown = { cpu: 0, gpu: 0, renderer: 0, tiler: 0, cores: state.cores.map(() => 0) }
+
+let previousTimes = cpus().map((cpu) => cpu.times)
+function sampleCpu() {
+  const now = cpus().map((cpu) => cpu.times)
+  let busyAll = 0
+  let totalAll = 0
+  now.forEach((times, index) => {
+    const before = previousTimes[index] ?? times
+    const busy =
+      times.user -
+      before.user +
+      (times.nice - before.nice) +
+      (times.sys - before.sys) +
+      (times.irq - before.irq)
+    const total = busy + (times.idle - before.idle)
+    state.cores[index] = total > 0 ? busy / total : 0
+    busyAll += busy
+    totalAll += total
+  })
+  previousTimes = now
+  state.cpu = totalAll > 0 ? busyAll / totalAll : 0
+  pushHistory(state.cpuHistory, state.cpu * 100)
+  state.load = loadavg()
+}
+
+async function sampleGpu() {
+  const out = await run("ioreg", ["-r", "-d", "1", "-c", "IOAccelerator"])
+  const pick = (key: string) => {
+    const match = out.match(new RegExp(`"${key}"=(\\d+)`))
+    return match ? Number(match[1]) : 0
+  }
+  state.gpu.device = pick("Device Utilization %") / 100
+  state.gpu.renderer = pick("Renderer Utilization %") / 100
+  state.gpu.tiler = pick("Tiler Utilization %") / 100
+  state.gpu.memory = pick("In use system memory")
+  state.gpu.allocated = pick("Alloc system memory")
+  const cores = out.match(/"gpu-core-count" = (\d+)/)
+  if (cores) {
+    info.gpuCores = Number(cores[1])
+  }
+  pushHistory(state.gpuHistory, state.gpu.device * 100)
+  pushHistory(state.rendererHistory, state.gpu.renderer * 100)
+}
+
+const lastPaging = { out: 0, at: 0 }
+
+async function sampleMemory() {
+  const [vm, swap] = await Promise.all([run("vm_stat", []), run("sysctl", ["-n", "vm.swapusage"])])
+  const page = Number(vm.match(/page size of (\d+)/)?.[1] ?? 16384)
+  const pages = (key: string) => Number(vm.match(new RegExp(`${key}:\\s+(\\d+)`))?.[1] ?? 0) * page
+  const wired = pages("Pages wired down")
+  const compressed = pages("Pages occupied by compressor")
+  const anonymous = pages("Anonymous pages")
+  const purgeable = pages("Pages purgeable")
+  const cached = pages("File-backed pages") + purgeable
+  const app = Math.max(0, anonymous - purgeable)
+  state.mem.wired = wired
+  state.mem.compressed = compressed
+  state.mem.cached = cached
+  state.mem.used = app + wired + compressed
+  const mb = (key: string) =>
+    Number(swap.match(new RegExp(`${key} = ([\\d.]+)M`))?.[1] ?? 0) * 1024 * 1024
+  state.mem.swapUsed = mb("used")
+  state.mem.swapTotal = mb("total")
+  // What's being written out to swap right now, not what was swapped long ago: the moment a
+  // model starts paging, generation slows down.
+  const out = pages("Pageouts") + pages("Swapouts")
+  const at = Date.now()
+  if (lastPaging.at) {
+    state.mem.swapping =
+      Math.max(0, out - lastPaging.out) / Math.max(0.001, (at - lastPaging.at) / 1000)
+  }
+  lastPaging.out = out
+  lastPaging.at = at
+  pushHistory(state.memHistory, (state.mem.used / info.memory) * 100)
+}
+
+let lastNet: { rx: number; tx: number; at: number } | null = null
+async function sampleNetwork() {
+  const out = await run("netstat", ["-ibn"])
+  let rx = 0
+  let tx = 0
+  for (const line of out.split("\n")) {
+    const cols = line.trim().split(/\s+/)
+    if (cols.length < 10 || !cols[2]?.startsWith("<Link#") || cols[0]?.startsWith("lo")) {
+      continue
+    }
+    // With a MAC address there are 11 columns, without one 10: bytes are counted from the end.
+    rx += Number(cols[cols.length - 5]) || 0
+    tx += Number(cols[cols.length - 2]) || 0
+  }
+  const at = Date.now()
+  if (lastNet) {
+    const seconds = Math.max(0.001, (at - lastNet.at) / 1000)
+    state.net.rx = Math.max(0, (rx - lastNet.rx) / seconds)
+    state.net.tx = Math.max(0, (tx - lastNet.tx) / seconds)
+    pushHistory(state.rxHistory, state.net.rx)
+    pushHistory(state.txHistory, state.net.tx)
+  }
+  state.net.rxTotal = rx
+  state.net.txTotal = tx
+  lastNet = { rx, tx, at }
+}
+
+function signed64(raw: string) {
+  const value = BigInt(raw)
+  return Number(value >= 1n << 63n ? value - (1n << 64n) : value)
+}
+
+async function samplePower() {
+  const out = await run("ioreg", ["-rn", "AppleSmartBattery"])
+  if (!out) {
+    state.battery.present = false
+    return
+  }
+  const top = (key: string) => out.match(new RegExp(`"${key}" = (\\S+)`))?.[1] ?? ""
+  const inner = (key: string) => out.match(new RegExp(`"${key}"=(\\d+)`))?.[1] ?? ""
+  const voltage = Number(top("Voltage"))
+  const amperage = top("InstantAmperage") ? signed64(top("InstantAmperage")) : 0
+  const design = Number(inner("DesignCapacity"))
+  const full = Number(inner("AppleRawMaxCapacity") || inner("FullChargeCapacity"))
+  state.battery.present = true
+  state.battery.percent =
+    Number(top("CurrentCapacity")) / Math.max(1, Number(top("MaxCapacity")) || 100)
+  state.battery.charging = top("IsCharging") === "Yes"
+  state.battery.external = top("ExternalConnected") === "Yes"
+  state.battery.watts = (voltage * amperage) / 1e6
+  state.battery.cycles = Number(top("CycleCount"))
+  state.battery.health = design ? full / design : 0
+  state.battery.adapter = Number(out.match(/"Watts"=(\d+)/)?.[1] ?? 0)
+  // Low Power Mode slows the GPU by about a third: worth knowing while a model runs.
+  const settings = await run("pmset", ["-g"])
+  const mode = Number(
+    settings.match(/^\s*powermode\s+(\d)/m)?.[1] ??
+      settings.match(/^\s*lowpowermode\s+(\d)/m)?.[1] ??
+      0,
+  )
+  state.battery.mode = mode === 1 ? "Low Power" : mode === 2 ? "High Power" : "Automatic"
+  const minutes = Number(top("TimeRemaining"))
+  state.battery.remaining =
+    minutes > 0 && minutes < 65535
+      ? `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`
+      : ""
+  pushHistory(state.wattHistory, Math.abs(state.battery.watts))
+}
+
+// Helpers, renderers and services are folded into the app they belong to.
+function appName(command: string) {
+  if (command.startsWith("com.apple.WebKit")) {
+    return "WebKit"
+  }
+  if (command.startsWith("com.apple.Virtualization")) {
+    return "Virtual Machine"
+  }
+  if (command === "llama-server") {
+    return "llama.cpp"
+  }
+  return command
+    .replace(/^com\.apple\./, "")
+    .replace(/ Helper( \(.*\))?$/, "")
+    .replace(/ \((Renderer|GPU|Plugin|Aperitif.*|.* Renderer|.* Helper)\)$/, "")
+}
+
+/** One app's processes, added up. */
+interface AppUsage {
+  name: string
+  count: number
+  cpu: number
+  /** What Activity Monitor calls Memory: the footprint, not the resident size. */
+  memory: number
+  /** Share of the GPU's time, from each process's own Metal clients. */
+  gpu: number
+  /** Activity Monitor's Energy Impact. */
+  power: number
+  /** The models these processes serve, when they're a model's. */
+  model: string
+  system: boolean
+}
+
+// Footprint and energy come from one top left running, read as it prints: starting top costs
+// most of a second of CPU, so starting it every few seconds would make macpulse a load itself.
+const footprints = new Map<number, { memory: number; power: number }>()
+const gpuTimes = new Map<number, number>()
+const gpuShares = new Map<number, number>()
+let gpuSampledAt = 0
+
+function sizeOf(value: string) {
+  const match = value.match(/^([\d.]+)([BKMGT])/)
+  const scale = { B: 1, K: 1024, M: 1024 ** 2, G: 1024 ** 3, T: 1024 ** 4 }
+  return match ? Number(match[1]) * (scale[match[2] as keyof typeof scale] ?? 1) : 0
+}
+
+function readFootprints(sample: string) {
+  const table = sample.split(/^PID\s+MEM\s+POWER\s*$/m)[1]
+  if (!table) {
+    return
+  }
+  footprints.clear()
+  for (const line of table.split("\n")) {
+    const match = line.trim().match(/^(\d+)\s+(\S+)\s+([\d.]+)/)
+    if (match) {
+      footprints.set(Number(match[1]), { memory: sizeOf(match[2] ?? ""), power: Number(match[3]) })
+    }
+  }
+}
+
+function watchFootprints() {
+  const child = spawn("top", ["-l", "0", "-s", "3", "-stats", "pid,mem,power"], {
+    stdio: ["ignore", "pipe", "ignore"],
+  })
+  let buffer = ""
+  child.stdout?.on("data", (chunk) => {
+    buffer += String(chunk)
+    // Each sample starts with its "Processes:" line, so a sample is whole once the next begins.
+    const samples = buffer.split(/^(?=Processes:)/m)
+    if (samples.length < 2) {
+      return
+    }
+    readFootprints(samples[samples.length - 2] ?? "")
+    buffer = samples[samples.length - 1] ?? ""
+  })
+  child.on("exit", () => {
+    setTimeout(watchFootprints, 5000).unref()
+  })
+  process.on("exit", () => {
+    child.kill()
+  })
+}
+
+async function sampleGpuClients() {
+  const out = await run("ioreg", ["-r", "-c", "AGXDeviceUserClient", "-l"])
+  const totals = new Map<number, number>()
+  // Each client is a block of its own, and its GPU time can come before the line naming its
+  // process: read the block whole.
+  for (const block of out.split("+-o ").slice(1)) {
+    const pid = Number(block.match(/"IOUserClientCreator" = "pid (\d+),/)?.[1] ?? 0)
+    if (!pid) {
+      continue
+    }
+    let sum = 0
+    for (const time of block.matchAll(/"accumulatedGPUTime"=(\d+)/g)) {
+      sum += Number(time[1])
+    }
+    totals.set(pid, (totals.get(pid) ?? 0) + sum)
+  }
+  const now = Date.now()
+  const elapsed = (now - gpuSampledAt) * 1e6
+  gpuShares.clear()
+  if (gpuSampledAt) {
+    for (const [owner, total] of totals) {
+      const before = gpuTimes.get(owner)
+      if (before !== undefined && total > before) {
+        gpuShares.set(owner, (total - before) / elapsed)
+      }
+    }
+  }
+  gpuTimes.clear()
+  for (const [owner, total] of totals) {
+    gpuTimes.set(owner, total)
+  }
+  gpuSampledAt = now
+}
+
+// The tools macpulse runs to sample: they'd only ever show up as macpulse itself.
+const SAMPLERS = new Set([
+  "curl",
+  "ps",
+  "ioreg",
+  "vm_stat",
+  "netstat",
+  "stat",
+  "sysctl",
+  "df",
+  "lms",
+  "pmset",
+  "swift",
+])
+const SHELLS = new Set(["zsh", "bash", "sh", "fish", "login", "tmux", "screen", "sudo", "nohup"])
+const INTERPRETERS = /^(node|python[\d.]*|Python|bun|deno|ruby|java)$/
+// Words a script is often called that say nothing: its folder says more.
+const GENERIC = /^(index|main|server|cli|launch|run|app|bundle|start|__main__)$/
+
+/** The app a path belongs to: the innermost .app, so a helper bundle inside another app is named for itself. */
+function bundleOf(path: string) {
+  const apps = [...path.matchAll(/([^/]+)\.app\//g)].map((match) => match[1] ?? "")
+  const app = apps[apps.length - 1]
+  if (app) {
+    return app === "CodexCLI" ? "Codex" : app === "Unsloth" ? "Unsloth Studio" : app
+  }
+  return path.includes("/.lmstudio/")
+    ? "LM Studio"
+    : path.includes("/.unsloth/")
+      ? "Unsloth Studio"
+      : path.includes("/.hermes/")
+        ? "Hermes"
+        : path.includes("/.ollama/")
+          ? "Ollama"
+          : path.includes("/.codex/")
+            ? "Codex"
+            : ""
+}
+
+function isSystem(path: string, name: string) {
+  // A virtual machine runs from a system framework, but it's the user's to quit.
+  if (name === "Virtual Machine") {
+    return false
+  }
+  return (
+    name === "kernel_task" ||
+    /^\/(System|usr\/libexec|usr\/sbin|usr\/bin|sbin|bin|Library\/Apple)\//.test(path) ||
+    // ps shows root's processes by bare name: a lowercase name ending in d is a daemon.
+    (!path.includes("/") && /^[a-z][\w.-]*d$/.test(name))
+  )
+}
+
+/** What an interpreter is running: `python -m personaplex_mlx.web` is personaplex_mlx. */
+function scriptOf(args: string) {
+  const parts = args.split(/\s+/).slice(1)
+  const module = parts.indexOf("-m")
+  if (module >= 0) {
+    return (parts[module + 1] ?? "").split(".")[0] ?? ""
+  }
+  const script = parts.find((part) => part && !part.startsWith("-"))
+  if (!script) {
+    return ""
+  }
+  const pieces = script.split("/")
+  const file = (pieces.pop() ?? "").replace(/\.(m?js|cjs|ts|py)$/, "").replace(/\.bundle$/, "")
+  return GENERIC.test(file) ? (pieces.pop() ?? file).replace(/^\.$/, file) : file
+}
+
+// The command line of every process, from the models' sampler, which reads them anyway.
+const processArgs = new Map<number, string>()
+
+async function sampleProcesses() {
+  const [out] = await Promise.all([
+    run("ps", ["-Ao", "pid=,ppid=,pcpu=,rss=,comm="]),
+    sampleGpuClients(),
+  ])
+  const rows = new Map<number, { ppid: number; cpu: number; rss: number; path: string }>()
+  for (const line of out.split("\n")) {
+    const match = line.trim().match(/^(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(.*)$/)
+    if (match) {
+      rows.set(Number(match[1]), {
+        ppid: Number(match[2]),
+        cpu: Number(match[3]),
+        rss: Number(match[4]) * 1024,
+        path: match[5] ?? "",
+      })
+    }
+  }
+  state.processCount = rows.size
+
+  // Which processes hold a model. LM Studio runs its models inside its own node worker, so the
+  // big one under ~/.lmstudio is them.
+  const owners = new Map<number, LocalModel[]>()
+  for (const model of models.values()) {
+    if (model.pid) {
+      owners.set(model.pid, [model])
+    }
+  }
+  const studio = [...models.values()].filter((model) => model.owner === "LM Studio" && !model.pid)
+  if (studio.length) {
+    let biggest = 0
+    let most = 0
+    for (const [pid, row] of rows) {
+      const memory = footprints.get(pid)?.memory ?? row.rss
+      if (row.path.includes("/.lmstudio/") && memory > most) {
+        biggest = pid
+        most = memory
+      }
+    }
+    if (biggest && most > 1024 ** 3) {
+      owners.set(biggest, studio)
+    }
+  }
+
+  function groupOf(pid: number, row: { ppid: number; path: string }) {
+    if (pid === process.pid || row.ppid === process.pid) {
+      return { name: "macpulse", model: "" }
+    }
+    const held = owners.get(pid)
+    if (held) {
+      return {
+        name: `${held[0]?.owner ?? "local"} model`,
+        model: held.map((model) => model.name).join(" + "),
+      }
+    }
+    const base = row.path.split("/").pop() ?? row.path
+    const bundle = bundleOf(row.path)
+    if (bundle) {
+      return { name: appName(bundle), model: "" }
+    }
+    // A process started by an app belongs to it, up to the first shell: what runs in a terminal
+    // is its own thing, not the terminal's.
+    let parent = rows.get(row.ppid)
+    for (let depth = 0; parent && depth < 6; depth++) {
+      const parentBase = parent.path.split("/").pop() ?? ""
+      if (SHELLS.has(parentBase.replace(/^-/, ""))) {
+        break
+      }
+      const parentBundle = bundleOf(parent.path)
+      if (parentBundle) {
+        return { name: appName(parentBundle), model: "" }
+      }
+      parent = rows.get(parent.ppid)
+    }
+    if (INTERPRETERS.test(base)) {
+      const script = scriptOf(processArgs.get(pid) ?? "")
+      const interpreter = base.replace(/[\d.]+$/, "")
+      return { name: script ? `${interpreter} · ${script}` : interpreter, model: "" }
+    }
+    return { name: appName(base), model: "" }
+  }
+
+  const apps = new Map<string, AppUsage>()
+  for (const [pid, row] of rows) {
+    const group = groupOf(pid, row)
+    if (SAMPLERS.has(group.name)) {
+      continue
+    }
+    const app = apps.get(group.name) ?? {
+      name: group.name,
+      count: 0,
+      cpu: 0,
+      memory: 0,
+      gpu: 0,
+      power: 0,
+      model: group.model,
+      system: !group.model && isSystem(row.path, group.name),
+    }
+    const footprint = footprints.get(pid)
+    app.count++
+    app.cpu += row.cpu
+    app.memory += footprint ? footprint.memory : row.rss
+    app.power += footprint?.power ?? 0
+    app.gpu += gpuShares.get(pid) ?? 0
+    // A group is system only if every process in it is.
+    app.system &&= isSystem(row.path, group.name)
+    apps.set(group.name, app)
+  }
+  state.procs = [...apps.values()]
+}
+
+async function sampleDisk() {
+  const out = await run("df", ["-k", "/System/Volumes/Data"])
+  const cols = out.split("\n")[1]?.trim().split(/\s+/) ?? []
+  const total = Number(cols[1] ?? 0) * 1024
+  const free = Number(cols[3] ?? 0) * 1024
+  state.disk = { total, free, used: total - free }
+}
+
+// --- Local models: whatever is loaded in llama.cpp, Ollama, LM Studio or MLX, and what each one
+// says about itself. llama.cpp servers are found by their arguments; Ollama and LM Studio are asked.
+interface Slot {
+  id: number
+  task: number
+  ctx: number
+  busy: boolean
+  prompt: number
+  processed: number
+  cached: number
+  decoded: number
+}
+
+interface LocalModel {
+  id: string
+  /** The engine running it: llama.cpp, MLX. */
+  engine: string
+  /** The app that loaded it: Hermes, Ollama, LM Studio, or the engine itself. */
+  owner: string
+  name: string
+  quant: string
+  params: string
+  size: number
+  ctx: number
+  maxCtx: number
+  kv: string
+  flash: boolean
+  spec: string
+  vision: boolean
+  pid: number
+  uptime: number
+  rss: number
+  cpu: number
+  build: string
+  endpoint: string
+  path: string
+  reachable: boolean
+  /** Its stats need the API key it was started with: it's running, just not saying how. */
+  locked: boolean
+  /** What it serves when it isn't chat: embeddings, reranking. */
+  kind: string
+  /** What the app says it's doing; empty when the slots tell. */
+  status: string
+  notes: string[]
+  metrics: Map<string, number>
+  slots: Slot[]
+  decoded: Map<string, number>
+  rate: number
+  lastRate: number
+  prefill: number
+  history: number[]
+  last: { predicted: number; prompt: number; at: number } | null
+  seen: boolean
+}
+
+const OLLAMA = `http://${(process.env.OLLAMA_HOST ?? "127.0.0.1:11434").replace(/^https?:\/\//, "")}`
+const LMS = `${homedir()}/.lmstudio/bin/lms`
+const models = new Map<string, LocalModel>()
+const installed = new Map<string, number>()
+const ollamaBlobs = new Map<string, { blob: string; maxCtx: number }>()
+const pick = { id: "", manual: false }
+let modelTick = 0
+
+function newModel(id: string, engine: string, owner: string, name: string): LocalModel {
+  return {
+    id,
+    engine,
+    owner,
+    name,
+    quant: "",
+    params: "",
+    size: 0,
+    ctx: 0,
+    maxCtx: 0,
+    kv: "",
+    flash: false,
+    spec: "",
+    vision: false,
+    pid: 0,
+    uptime: 0,
+    rss: 0,
+    cpu: 0,
+    build: "",
+    endpoint: "",
+    path: "",
+    reachable: true,
+    locked: false,
+    kind: "",
+    status: "",
+    notes: [],
+    metrics: new Map(),
+    slots: [],
+    decoded: new Map(),
+    rate: 0,
+    lastRate: 0,
+    prefill: 0,
+    history: [],
+    last: null,
+    seen: true,
+  }
+}
+
+function etimeSeconds(value: string) {
+  const [days, clock] = value.includes("-") ? value.split("-") : ["0", value]
+  const parts = (clock ?? "").split(":").map(Number).toReversed()
+  return Number(days) * 86400 + (parts[0] ?? 0) + (parts[1] ?? 0) * 60 + (parts[2] ?? 0) * 3600
+}
+
+function short(value: number) {
+  return value >= 1e6
+    ? `${(value / 1e6).toFixed(1)}M`
+    : value >= 1e3
+      ? `${(value / 1e3).toFixed(value >= 1e5 ? 0 : 1)}K`
+      : String(Math.round(value))
+}
+
+// Context sizes are powers of two: 32768 is 32K.
+function tokens(value: number) {
+  return value >= 1048576 && value % 1048576 === 0
+    ? `${value / 1048576}M`
+    : value >= 1024 && value % 1024 === 0
+      ? `${value / 1024}K`
+      : short(value)
+}
+
+function compactDuration(seconds: number) {
+  const d = Math.floor(seconds / 86400)
+  const h = Math.floor((seconds % 86400) / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m` : `${Math.floor(seconds)}s`
+}
+
+/** An owner's name where room is short. */
+function shortOwner(owner: string) {
+  return owner === "Unsloth Studio" ? "Unsloth" : owner
+}
+
+function ownerOf(path: string) {
+  return path.includes("/.unsloth/")
+    ? "Unsloth Studio"
+    : path.includes("Ollama.app/")
+      ? "Ollama"
+      : path.includes("/.hermes/")
+        ? "Hermes"
+        : path.includes("/.ollama/")
+          ? "Ollama"
+          : path.includes("lmstudio")
+            ? "LM Studio"
+            : path.includes("/.jan/") || path.includes("/Jan/")
+              ? "Jan"
+              : ""
+}
+
+function shards(path: string) {
+  const match = path.match(/^(.*)-(\d{5})-of-(\d{5})\.gguf$/)
+  if (!match) {
+    return [path]
+  }
+  return Array.from(
+    { length: Number(match[3]) },
+    (_, at) => `${match[1]}-${String(at + 1).padStart(5, "0")}-of-${match[3]}.gguf`,
+  )
+}
+
+function json<T>(value: string) {
+  try {
+    return JSON.parse(value) as T
+  } catch {
+    return null
+  }
+}
+
+function flagOf(args: string[], ...names: string[]) {
+  const at = args.findIndex((arg) => names.includes(arg))
+  return at >= 0 ? (args[at + 1] ?? "") : ""
+}
+
+async function openLlama(id: string, pid: number, args: string[]) {
+  const path = flagOf(args, "--model", "-m")
+  const file = path.split("/").pop() ?? path
+  const base = file.replace(/-\d{5}-of-\d{5}\.gguf$/, "").replace(/\.gguf$/, "")
+  const quant =
+    base.match(/(?:^|[-_.])((?:UD-)?(?:I?Q\d(?:_[A-Z0-9]+)*|BF16|F16|F32|MXFP4))$/i)?.[1] ?? ""
+  const alias = flagOf(args, "--alias", "-a") || base
+  const specType = flagOf(args, "--spec-type")
+  const model = newModel(
+    id,
+    "llama.cpp",
+    ownerOf(args[0] ?? "") || ownerOf(path) || "llama.cpp",
+    quant ? alias.replace(new RegExp(`[-_.]${quant}$`, "i"), "") : alias,
+  )
+  model.pid = pid
+  model.path = path
+  model.quant = quant
+  model.endpoint = `http://${flagOf(args, "--host") || "127.0.0.1"}:${flagOf(args, "--port") || "8080"}`
+  model.ctx = Number(flagOf(args, "--ctx-size", "-c")) || 0
+  model.kv = flagOf(args, "--cache-type-k", "-ctk") || "f16"
+  model.flash = ["on", "1", "true"].includes(flagOf(args, "--flash-attn", "-fa"))
+  model.spec = specType
+    ? specType.replace(/^draft-/, "").toUpperCase()
+    : flagOf(args, "--model-draft", "-md")
+      ? "draft"
+      : ""
+  model.vision = Boolean(flagOf(args, "--mmproj"))
+  model.kind =
+    args.includes("--embedding") || args.includes("--embeddings")
+      ? "embeddings"
+      : args.includes("--reranking") || args.includes("--rerank")
+        ? "reranking"
+        : ""
+  models.set(id, model)
+  const [sizes, props] = await Promise.all([
+    run("stat", ["-L", "-f", "%z", ...shards(path)]),
+    run("curl", ["-s", "-m", "1", `${model.endpoint}/props`]),
+  ])
+  model.size = sizes.split("\n").reduce((sum, line) => sum + (Number(line) || 0), 0)
+  const parsed = json<{ build_info?: string; modalities?: { vision?: boolean } }>(props)
+  // Ollama's own builds call themselves b1: only a real llama.cpp build number is worth showing.
+  const build = parsed?.build_info?.split("-")[0] ?? ""
+  model.build = /^b\d{3,}$/.test(build) ? build : ""
+  model.vision = model.vision || Boolean(parsed?.modalities?.vision)
+}
+
+async function pollLlama(model: LocalModel) {
+  const [metrics, slots, code] = await Promise.all([
+    run("curl", ["-s", "-m", "1", `${model.endpoint}/metrics`]),
+    run("curl", ["-s", "-m", "1", `${model.endpoint}/slots`]),
+    run("curl", [
+      "-s",
+      "-m",
+      "1",
+      "-o",
+      "/dev/null",
+      "-w",
+      "%{http_code}",
+      `${model.endpoint}/slots`,
+    ]),
+  ])
+  model.locked = code.trim() === "401"
+  for (const line of metrics.split("\n")) {
+    const match = line.match(/^llamacpp:([a-z_]+) ([\d.e+-]+)$/)
+    if (match?.[1]) {
+      model.metrics.set(match[1], Number(match[2]))
+    }
+  }
+  const parsed = json<
+    {
+      id: number
+      id_task?: number
+      n_ctx: number
+      is_processing: boolean
+      n_prompt_tokens?: number
+      n_prompt_tokens_processed?: number
+      n_prompt_tokens_cache?: number
+      next_token?: { n_decoded?: number }[]
+    }[]
+  >(slots)
+  // A busy server can miss the timeout: the slots from last time stand until it answers.
+  model.slots = Array.isArray(parsed)
+    ? parsed.map((slot) => ({
+        id: slot.id,
+        task: slot.id_task ?? 0,
+        ctx: slot.n_ctx,
+        busy: slot.is_processing,
+        prompt: slot.n_prompt_tokens ?? 0,
+        processed: slot.n_prompt_tokens_processed ?? 0,
+        cached: slot.n_prompt_tokens_cache ?? 0,
+        decoded: slot.next_token?.[0]?.n_decoded ?? 0,
+      }))
+    : model.slots
+  model.reachable =
+    model.locked || model.metrics.size > 0 || Array.isArray(parsed) || model.slots.length > 0
+  const at = Date.now()
+  const seconds = model.last ? Math.max(0.001, (at - model.last.at) / 1000) : 0
+  const predicted = model.metrics.get("tokens_predicted_total") ?? 0
+  const prompt = model.metrics.get("prompt_tokens_total") ?? 0
+  // The totals only move when a request finishes, so while one runs the speed is what the slots
+  // decoded since last time; prefill is only known from the totals.
+  let fresh = 0
+  const decoded = new Map<string, number>()
+  for (const slot of model.slots) {
+    const key = `${slot.id}:${slot.task}`
+    decoded.set(key, slot.decoded)
+    fresh += Math.max(0, slot.decoded - (model.decoded.get(key) ?? slot.decoded))
+  }
+  model.decoded = decoded
+  if (seconds) {
+    const finished = Math.max(0, predicted - (model.last?.predicted ?? predicted))
+    model.rate = Math.max(fresh, model.slots.some((slot) => slot.busy) ? 0 : finished) / seconds
+    model.prefill = Math.max(0, prompt - (model.last?.prompt ?? prompt)) / seconds
+  }
+  if (model.rate > 0) {
+    model.lastRate = model.rate
+  }
+  if (seconds) {
+    pushHistory(model.history, model.rate)
+  }
+  model.last = { predicted, prompt, at }
+}
+
+async function sampleOllama() {
+  const ps = json<{
+    models?: {
+      name: string
+      size: number
+      size_vram?: number
+      expires_at?: string
+      context_length?: number
+      runner?: string
+      details?: { quantization_level?: string; parameter_size?: string; family?: string }
+    }[]
+  }>(await run("curl", ["-s", "-m", "1", `${OLLAMA}/api/ps`]))
+  const loadedModels = ps?.models ?? []
+  // Which blob each one runs from, asked once a model.
+  await Promise.all(
+    loadedModels
+      .filter((loaded) => !ollamaBlobs.has(loaded.name))
+      .map(async (loaded) => {
+        const show = json<{ modelfile?: string; model_info?: Record<string, unknown> }>(
+          await run("curl", [
+            "-s",
+            "-m",
+            "2",
+            `${OLLAMA}/api/show`,
+            "-d",
+            JSON.stringify({ model: loaded.name }),
+          ]),
+        )
+        const contextKey = Object.keys(show?.model_info ?? {}).find((key) =>
+          key.endsWith(".context_length"),
+        )
+        ollamaBlobs.set(loaded.name, {
+          blob: show?.modelfile?.match(/^FROM (.+)$/m)?.[1]?.trim() ?? "",
+          maxCtx: Number(contextKey ? show?.model_info?.[contextKey] : 0) || 0,
+        })
+      }),
+  )
+  for (const loaded of loadedModels) {
+    const known = ollamaBlobs.get(loaded.name) ?? { blob: "", maxCtx: 0 }
+    // Newer Ollama runs the model in a llama-server of its own: that's the same model, named.
+    const runner = [...models.values()].find((model) => known?.blob && model.path === known.blob)
+    const id = `ollama:${loaded.name}`
+    const model =
+      runner ??
+      models.get(id) ??
+      newModel(id, loaded.runner === "mlx" ? "MLX" : "llama.cpp", "Ollama", loaded.name)
+    models.set(model.id, model)
+    model.seen = true
+    model.owner = "Ollama"
+    model.name = loaded.name
+    model.quant = loaded.details?.quantization_level ?? model.quant
+    model.params = loaded.details?.parameter_size ?? ""
+    model.size = runner ? model.size : loaded.size
+    model.ctx = loaded.context_length ?? model.ctx
+    model.maxCtx = known.maxCtx
+    const gpu = loaded.size ? (loaded.size_vram ?? 0) / loaded.size : 0
+    const notes = [
+      `${bytes(loaded.size)} in memory`,
+      gpu >= 0.995 ? "100% GPU" : `${(gpu * 100).toFixed(0)}% GPU`,
+    ]
+    const left = loaded.expires_at ? (Date.parse(loaded.expires_at) - Date.now()) / 1000 : 0
+    notes.push(
+      left > 365 * 86400
+        ? "stays loaded"
+        : left > 0
+          ? `unloads in ${compactDuration(left)}`
+          : "unloading",
+    )
+    model.notes = notes
+  }
+}
+
+async function sampleLmStudio() {
+  const list = json<
+    {
+      identifier: string
+      displayName?: string
+      quantization?: { name?: string; bits?: number }
+      sizeBytes?: number
+      contextLength?: number
+      maxContextLength?: number
+      vision?: boolean
+      trainedForToolUse?: boolean
+      engine?: string
+      status?: string
+      queued?: number
+      parallel?: number
+      architecture?: string
+      paramsString?: string
+    }[]
+  >(await run(LMS, ["ps", "--json"]))
+  for (const loaded of Array.isArray(list) ? list : []) {
+    const id = `lms:${loaded.identifier}`
+    const engine = loaded.engine?.startsWith("mlx")
+      ? "MLX"
+      : loaded.engine?.includes("llama")
+        ? "llama.cpp"
+        : (loaded.engine ?? "")
+    const model =
+      models.get(id) ?? newModel(id, engine, "LM Studio", loaded.displayName ?? loaded.identifier)
+    models.set(id, model)
+    model.seen = true
+    model.quant = loaded.quantization?.name ?? ""
+    model.params = loaded.paramsString ?? ""
+    model.size = loaded.sizeBytes ?? 0
+    model.ctx = loaded.contextLength ?? 0
+    model.maxCtx = loaded.maxContextLength ?? 0
+    model.vision = Boolean(loaded.vision)
+    model.status = loaded.status === "idle" ? "idle" : (loaded.status ?? "")
+    model.notes = [
+      loaded.architecture ? `arch ${loaded.architecture}` : "",
+      loaded.parallel ? `parallel ${loaded.parallel}` : "",
+      loaded.queued ? `${loaded.queued} queued` : "",
+      loaded.trainedForToolUse ? "tool use" : "",
+    ].filter(Boolean)
+  }
+}
+
+async function sampleInstalled() {
+  const [tags, lms] = await Promise.all([
+    run("curl", ["-s", "-m", "1", `${OLLAMA}/api/tags`]),
+    run(LMS, ["ls", "--json"]),
+  ])
+  const ollama = json<{ models?: unknown[] }>(tags)?.models
+  if (ollama) {
+    installed.set("Ollama", ollama.length)
+  }
+  const studio = json<unknown[]>(lms)
+  if (Array.isArray(studio)) {
+    installed.set("LM Studio", studio.length)
+  }
+}
+
+// Unsloth Studio: its health says whether it's serving, without a login. Fine-tuning runs leave a
+// Hugging Face trainer_state.json in each checkpoint, read straight off disk.
+const unsloth = { port: 0, host: "127.0.0.1", seen: false, inference: false }
+const UNSLOTH_OUTPUTS = `${homedir()}/.unsloth/studio/outputs`
+
+async function sampleUnsloth() {
+  const [health, states] = await Promise.all([
+    run("curl", ["-s", "-m", "1", `http://${unsloth.host}:${unsloth.port}/api/health`]),
+    run("find", [UNSLOTH_OUTPUTS, "-name", "trainer_state.json", "-mmin", "-30"]),
+  ])
+  unsloth.inference = Boolean(json<{ inference_active?: boolean }>(health)?.inference_active)
+  for (const model of models.values()) {
+    if (model.owner === "Unsloth Studio" && model.engine === "llama.cpp") {
+      model.notes = [unsloth.inference ? "Studio serving" : "Studio idle"]
+    }
+  }
+  // The newest checkpoint of each run: its folder is the run, its log the progress.
+  const latest = new Map<string, string>()
+  for (const path of states.split("\n").filter(Boolean).toSorted()) {
+    const folder = path
+      .replace(/\/checkpoint-\d+\/trainer_state\.json$/, "")
+      .replace(/\/trainer_state\.json$/, "")
+    latest.set(folder, path)
+  }
+  await Promise.all(
+    [...latest].map(async ([folder, path]) => {
+      const trainer = json<{
+        global_step?: number
+        max_steps?: number
+        epoch?: number
+        num_train_epochs?: number
+        log_history?: { loss?: number; learning_rate?: number; step?: number }[]
+      }>(await run("cat", [path]))
+      if (!trainer) {
+        return
+      }
+      const id = `unsloth:${folder}`
+      const model =
+        models.get(id) ??
+        newModel(id, "Unsloth", "Unsloth Studio", folder.split("/").pop() ?? "fine-tune")
+      models.set(id, model)
+      model.seen = true
+      const step = trainer.global_step ?? 0
+      const steps = trainer.max_steps ?? 0
+      model.status = steps && (trainer.global_step ?? 0) >= steps ? "finished" : "training"
+      const losses = (trainer.log_history ?? []).filter((entry) => entry.loss !== undefined)
+      const loss = losses[losses.length - 1]?.loss
+      const first = losses[0]?.loss
+      model.notes = [
+        steps ? `step ${step}/${steps} (${((step / steps) * 100).toFixed(0)}%)` : `step ${step}`,
+        loss !== undefined
+          ? `loss ${loss.toFixed(3)}${first !== undefined ? ` from ${first.toFixed(3)}` : ""}`
+          : "",
+        trainer.epoch !== undefined
+          ? `epoch ${trainer.epoch.toFixed(2)}${trainer.num_train_epochs ? `/${trainer.num_train_epochs}` : ""}`
+          : "",
+      ].filter(Boolean)
+      model.history = losses.map((entry) => entry.loss ?? 0)
+    }),
+  )
+}
+
+async function sampleModels() {
+  const out = await run("ps", ["-Ao", "pid=,etime=,pcpu=,rss=,args="])
+  for (const model of models.values()) {
+    model.seen = false
+  }
+  processArgs.clear()
+  let ollama = false
+  let studio = false
+  unsloth.seen = false
+  const opening: Promise<void>[] = []
+  for (const line of out.split("\n")) {
+    const match = line.trim().match(/^(\d+)\s+(\S+)\s+([\d.]+)\s+(\d+)\s+(.*)$/)
+    if (!match) {
+      continue
+    }
+    const pid = Number(match[1])
+    const command = match[5] ?? ""
+    processArgs.set(pid, command)
+    const args = command.split(/\s+/)
+    const exe = args[0] ?? ""
+    ollama ||= exe.endsWith("/ollama") && args[1] === "serve"
+    ollama ||= exe.endsWith("Ollama.app/Contents/MacOS/Ollama")
+    studio ||= command.includes("LM Studio.app/Contents/MacOS/LM Studio")
+    if (/unsloth studio/.test(command)) {
+      unsloth.port = Number(flagOf(args, "-p", "--port")) || 8888
+      unsloth.host = flagOf(args, "-H", "--host") || "127.0.0.1"
+      unsloth.seen = true
+    }
+    let id = ""
+    if (
+      (exe.endsWith("llama-server") || exe.endsWith("llamafile")) &&
+      args.some((arg) => arg === "--model" || arg === "-m")
+    ) {
+      id = `llama:${pid}`
+      if (!models.has(id)) {
+        opening.push(openLlama(id, pid, args))
+      }
+    } else if (
+      /mlx_(lm|vlm)[. ]server/.test(command) ||
+      (/python/i.test(exe) &&
+        /mlx/i.test(command) &&
+        Math.max(Number(match[4]) * 1024, footprints.get(pid)?.memory ?? 0) > 512 * 1024 ** 2)
+    ) {
+      id = `mlx:${pid}`
+      if (!models.has(id)) {
+        const path = flagOf(args, "--model")
+        const model = newModel(
+          id,
+          "MLX",
+          bundleOf(exe) || "MLX",
+          path.split("/").pop() || scriptOf(command) || "MLX model",
+        )
+        model.endpoint = `http://${flagOf(args, "--host") || "127.0.0.1"}:${flagOf(args, "--port") || "8080"}`
+        model.pid = pid
+        models.set(id, model)
+      }
+    }
+    const model = models.get(id)
+    if (model) {
+      model.seen = true
+      model.uptime = etimeSeconds(match[2] ?? "0")
+      model.cpu = Number(match[3])
+      model.rss = Number(match[4]) * 1024
+      if (model.engine === "MLX") {
+        model.status = model.cpu > 15 ? "busy" : "idle"
+      }
+    }
+  }
+  await Promise.all(opening)
+  const asks: Promise<void>[] = []
+  if (ollama) {
+    asks.push(sampleOllama())
+  }
+  // LM Studio's CLI costs a tenth of a second of CPU to ask, so it's asked every five seconds.
+  if (studio && modelTick % 5 === 0) {
+    asks.push(sampleLmStudio())
+  } else if (studio) {
+    for (const model of models.values()) {
+      model.seen ||= model.owner === "LM Studio"
+    }
+  }
+  if (modelTick % 30 === 0) {
+    asks.push(sampleInstalled())
+  }
+  if (unsloth.port && modelTick % 5 === 0) {
+    asks.push(sampleUnsloth())
+  } else if (unsloth.port) {
+    for (const model of models.values()) {
+      model.seen ||= model.id.startsWith("unsloth:")
+    }
+  }
+  modelTick++
+  await Promise.all(asks)
+  if (!unsloth.seen) {
+    unsloth.port = 0
+  }
+  for (const [id, model] of models) {
+    if (!model.seen) {
+      models.delete(id)
+    }
+  }
+  await Promise.all(
+    [...models.values()]
+      .filter((model) => model.engine === "llama.cpp" && model.pid)
+      .map(pollLlama),
+  )
+}
+
+function statusOf(model: LocalModel): [string, Color] {
+  if (!model.reachable) {
+    return ["offline", FAINT]
+  }
+  if (model.locked) {
+    return ["running", MUTED]
+  }
+  if (model.slots.some((slot) => slot.busy && slot.decoded > 0) || model.rate > 0) {
+    return ["generating", GREEN]
+  }
+  if (model.slots.some((slot) => slot.busy)) {
+    return ["reading prompt", AMBER]
+  }
+  if (model.status && model.status !== "idle") {
+    return [model.status, ["busy", "generating", "finished"].includes(model.status) ? GREEN : AMBER]
+  }
+  return ["idle", MUTED]
+}
+
+// --- Cloud models: the agent sessions on this Mac that talk to models in the cloud, read from
+// the logs Claude Code and Codex already keep. Nothing is sent anywhere: the logs are read where
+// they lie, and only what was added since the last look.
+interface CloudSession {
+  path: string
+  app: "Claude Code" | "Codex"
+  title: string
+  project: string
+  model: string
+  agent: boolean
+  /** The latest tool call: what it's doing right now. */
+  activity: string
+  updated: number
+  /** Today's tokens: fresh input, read from cache, written to cache, and output. */
+  input: number
+  cached: number
+  written: number
+  output: number
+  cost: number
+  /** The context the latest turn used, and the window it has. */
+  context: number
+  window: number
+}
+
+/** Price per million tokens: input, output, cache read, 5-minute write, 1-hour write. */
+const PRICES: [RegExp, number[]][] = [
+  [/fable|mythos/, [8, 40, 0.2, 10, 16]],
+  [/opus/, [4, 20, 0.2, 5, 8]],
+  [/sonnet/, [2, 10, 0.1, 2.5, 4]],
+  [/haiku/, [0.1, 0.5, 0.01, 0.125, 0.2]],
+]
+
+function priceOf(model: string) {
+  return PRICES.find(([pattern]) => pattern.test(model))?.[1]
+}
+
+const CLAUDE_PROJECTS = `${homedir()}/.claude/projects`
+const CODEX_SESSIONS = `${homedir()}/.codex/sessions`
+const sessions = new Map<string, CloudSession>()
+const readers = new Map<string, { offset: number; rest: string; messages: Map<string, number[]> }>()
+const codexLimit = { used: 0, window: 0, resets: 0, plan: "", seen: false }
+const cloudFlow: number[] = []
+let cloudOutput = -1
+let cloudSampledAt = 0
+
+function midnight() {
+  const now = new Date()
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+}
+
+/** The lines added to a file since the last read; the first read takes at most its last 24 MB. */
+function newLines(path: string) {
+  const reader = readers.get(path) ?? {
+    offset: -1,
+    rest: "",
+    messages: new Map<string, number[]>(),
+  }
+  readers.set(path, reader)
+  let size = 0
+  try {
+    size = statSync(path).size
+  } catch {
+    return []
+  }
+  if (reader.offset < 0 || size < reader.offset) {
+    reader.offset = Math.max(0, size - 24 * 1024 * 1024)
+    reader.rest = ""
+  }
+  if (size === reader.offset) {
+    return []
+  }
+  const length = Math.min(size - reader.offset, 8 * 1024 * 1024)
+  const buffer = Buffer.alloc(length)
+  const file = openSync(path, "r")
+  const read = readSync(file, buffer, 0, length, reader.offset)
+  closeSync(file)
+  reader.offset += read
+  const lines = (reader.rest + buffer.toString("utf8", 0, read)).split("\n")
+  reader.rest = lines.pop() ?? ""
+  return lines
+}
+
+function listDir(dir: string) {
+  try {
+    return readdirSync(dir)
+  } catch {
+    return []
+  }
+}
+
+function modified(path: string) {
+  try {
+    return statSync(path).mtimeMs
+  } catch {
+    return 0
+  }
+}
+
+/** A tool call in a few words: `Bash npx`, `Edit macpulse.ts`, `WebSearch mac llm`. */
+function describe(name: string, input: Record<string, unknown> | string | undefined) {
+  if (typeof input === "string") {
+    const first = input.trim().split("\n")[0] ?? ""
+    return `${name} ${first}`.trim()
+  }
+  const file =
+    typeof input?.file_path === "string"
+      ? input.file_path
+      : typeof input?.path === "string"
+        ? input.path
+        : ""
+  if (file) {
+    return `${name} ${file.split("/").pop()}`
+  }
+  const command =
+    typeof input?.command === "string"
+      ? input.command
+      : typeof input?.cmd === "string"
+        ? input.cmd
+        : ""
+  if (command) {
+    // The program that does the work: past the cd, the exports and the env assignments.
+    const words = command
+      .split(/&&|;|\|/)
+      .map((part) =>
+        part
+          .trim()
+          .split(/\s+/)
+          .filter((word) => word && !word.includes("=")),
+      )
+      .find(
+        (part) => part[0] && !["cd", "export", "source", "set", "sudo", "time"].includes(part[0]),
+      )
+    return `${name} ${words?.[0] ?? ""}`.trim()
+  }
+  const query = input?.query ?? input?.description ?? input?.pattern ?? input?.skill
+  return typeof query === "string" ? `${name} ${query}` : name
+}
+
+function readClaude(path: string, agent: boolean) {
+  const session =
+    sessions.get(path) ??
+    ({
+      path,
+      app: "Claude Code",
+      title: "",
+      project: "",
+      model: "",
+      agent,
+      activity: "",
+      updated: 0,
+      input: 0,
+      cached: 0,
+      written: 0,
+      output: 0,
+      cost: 0,
+      context: 0,
+      window: 0,
+    } satisfies CloudSession)
+  sessions.set(path, session)
+  if (agent && !session.title) {
+    const meta = json<{ description?: string }>(
+      (() => {
+        try {
+          const file = openSync(path.replace(/\.jsonl$/, ".meta.json"), "r")
+          const buffer = Buffer.alloc(4096)
+          const read = readSync(file, buffer, 0, 4096, 0)
+          closeSync(file)
+          return buffer.toString("utf8", 0, read)
+        } catch {
+          return ""
+        }
+      })(),
+    )
+    session.title = meta?.description ?? "subagent"
+  }
+  const today = midnight()
+  const lines = newLines(path)
+  const messages = readers.get(path)?.messages ?? new Map<string, number[]>()
+  for (const line of lines) {
+    if (
+      !line.includes('"type":"assistant"') &&
+      !line.includes('"ai-title"') &&
+      !line.includes('"cwd"')
+    ) {
+      continue
+    }
+    const entry = json<{
+      type?: string
+      aiTitle?: string
+      cwd?: string
+      timestamp?: string
+      message?: {
+        id?: string
+        model?: string
+        usage?: {
+          input_tokens?: number
+          output_tokens?: number
+          cache_read_input_tokens?: number
+          cache_creation_input_tokens?: number
+          cache_creation?: {
+            ephemeral_5m_input_tokens?: number
+            ephemeral_1h_input_tokens?: number
+          }
+        }
+        content?: { type?: string; name?: string; input?: Record<string, unknown> }[]
+      }
+    }>(line)
+    if (!entry) {
+      continue
+    }
+    if (entry.type === "ai-title" && entry.aiTitle && !agent) {
+      session.title = entry.aiTitle
+    }
+    if (entry.cwd) {
+      session.project = entry.cwd.split("/").pop() || "~"
+    }
+    const message = entry.message
+    if (entry.type !== "assistant" || !message) {
+      continue
+    }
+    const at = entry.timestamp ? Date.parse(entry.timestamp) : 0
+    session.updated = Math.max(session.updated, at)
+    if (message.model && !message.model.startsWith("<")) {
+      session.model = message.model
+    }
+    for (const block of message.content ?? []) {
+      if (block.type === "tool_use" && block.name) {
+        session.activity = describe(block.name, block.input)
+      }
+    }
+    const usage = message.usage
+    if (usage && message.id) {
+      const fresh = usage.input_tokens ?? 0
+      const read = usage.cache_read_input_tokens ?? 0
+      const hour = usage.cache_creation?.ephemeral_1h_input_tokens ?? 0
+      const written = usage.cache_creation_input_tokens ?? 0
+      session.context = fresh + read + written
+      session.window = 1_000_000
+      // A streamed message is logged once a block, each with the usage so far: the last one counts.
+      if (at >= today) {
+        messages.set(message.id, [fresh, read, written - hour, hour, usage.output_tokens ?? 0, at])
+      }
+    }
+  }
+  const prices = priceOf(session.model)
+  let input = 0
+  let cached = 0
+  let written = 0
+  let output = 0
+  let cost = 0
+  for (const [fresh = 0, read = 0, minutes = 0, hour = 0, out = 0] of messages.values()) {
+    input += fresh
+    cached += read
+    written += minutes + hour
+    output += out
+    if (prices) {
+      cost +=
+        (fresh * (prices[0] ?? 0) +
+          out * (prices[1] ?? 0) +
+          read * (prices[2] ?? 0) +
+          minutes * (prices[3] ?? 0) +
+          hour * (prices[4] ?? 0)) /
+        1e6
+    }
+  }
+  Object.assign(session, { input, cached, written, output, cost })
+}
+
+function readCodex(path: string) {
+  const session =
+    sessions.get(path) ??
+    ({
+      path,
+      app: "Codex",
+      title: "",
+      project: "",
+      model: "",
+      agent: false,
+      activity: "",
+      updated: 0,
+      input: 0,
+      cached: 0,
+      written: 0,
+      output: 0,
+      cost: 0,
+      context: 0,
+      window: 0,
+    } satisfies CloudSession)
+  sessions.set(path, session)
+  // Codex logs running totals: today's share is the latest less the last one before midnight.
+  const lines = newLines(path)
+  const totals = readers.get(path)?.messages ?? new Map<string, number[]>()
+  const today = midnight()
+  for (const line of lines) {
+    const entry = json<{
+      timestamp?: string
+      type?: string
+      payload?: {
+        type?: string
+        cwd?: string
+        model?: string
+        name?: string
+        arguments?: string
+        input?: string
+        role?: string
+        content?: { type?: string; text?: string }[]
+        info?: {
+          total_token_usage?: {
+            input_tokens?: number
+            cached_input_tokens?: number
+            output_tokens?: number
+          }
+          last_token_usage?: { input_tokens?: number }
+          model_context_window?: number
+        } | null
+        rate_limits?: {
+          primary?: { used_percent?: number; window_minutes?: number; resets_at?: number }
+          plan_type?: string
+        } | null
+      }
+    }>(line)
+    const payload = entry?.payload
+    if (!entry || !payload) {
+      continue
+    }
+    const at = entry.timestamp ? Date.parse(entry.timestamp) : 0
+    if (payload.cwd) {
+      session.project = payload.cwd.split("/").pop() || "~"
+    }
+    if (entry.type === "turn_context" && payload.model) {
+      session.model = payload.model
+    }
+    if (payload.type === "message" && payload.role === "user" && !session.title) {
+      const said = (payload.content ?? [])
+        .map((part) => part.text ?? "")
+        .join(" ")
+        .trim()
+      if (said && !said.startsWith("#") && !said.startsWith("<")) {
+        session.title = said.split("\n")[0] ?? said
+      }
+    }
+    if ((payload.type === "function_call" || payload.type === "custom_tool_call") && payload.name) {
+      const input = payload.input ?? payload.arguments ?? ""
+      const parsed = json<Record<string, unknown>>(input)
+      session.activity = describe(payload.name, parsed ?? input)
+      session.updated = Math.max(session.updated, at)
+    }
+    if (payload.type === "token_count" && payload.info?.total_token_usage) {
+      const total = payload.info.total_token_usage
+      const values = [
+        total.input_tokens ?? 0,
+        total.cached_input_tokens ?? 0,
+        total.output_tokens ?? 0,
+      ]
+      totals.set(at < today ? "before" : "latest", values)
+      session.context = payload.info.last_token_usage?.input_tokens ?? session.context
+      session.window = payload.info.model_context_window ?? session.window
+      session.updated = Math.max(session.updated, at)
+      const limit = payload.rate_limits
+      if (limit?.primary) {
+        codexLimit.used = limit.primary.used_percent ?? 0
+        codexLimit.window = limit.primary.window_minutes ?? 0
+        codexLimit.resets = (limit.primary.resets_at ?? 0) * 1000
+        codexLimit.plan = limit.plan_type ?? codexLimit.plan
+        codexLimit.seen = true
+      }
+    }
+  }
+  const before = totals.get("before") ?? [0, 0, 0]
+  const latest = totals.get("latest") ?? before
+  const input = Math.max(0, (latest[0] ?? 0) - (before[0] ?? 0))
+  const cached = Math.max(0, (latest[1] ?? 0) - (before[1] ?? 0))
+  Object.assign(session, {
+    // Codex counts cached tokens inside its input; here input is only the fresh part.
+    input: Math.max(0, input - cached),
+    cached,
+    output: Math.max(0, (latest[2] ?? 0) - (before[2] ?? 0)),
+  })
+}
+
+function sampleCloud() {
+  const today = midnight()
+  for (const project of listDir(CLAUDE_PROJECTS)) {
+    const dir = `${CLAUDE_PROJECTS}/${project}`
+    for (const name of listDir(dir)) {
+      if (name.endsWith(".jsonl")) {
+        const path = `${dir}/${name}`
+        if (modified(path) >= today) {
+          readClaude(path, false)
+        }
+      } else if (!name.includes(".")) {
+        const agents = `${dir}/${name}/subagents`
+        for (const agent of listDir(agents)) {
+          const path = `${agents}/${agent}`
+          if (agent.endsWith(".jsonl") && modified(path) >= today) {
+            readClaude(path, true)
+          }
+        }
+      }
+    }
+  }
+  // Codex files by the day they started: today's and yesterday's can still be running.
+  for (const offset of [0, 1]) {
+    const day = new Date(today - offset * 86400000)
+    const dir = `${CODEX_SESSIONS}/${day.getFullYear()}/${String(day.getMonth() + 1).padStart(2, "0")}/${String(day.getDate()).padStart(2, "0")}`
+    for (const name of listDir(dir)) {
+      const path = `${dir}/${name}`
+      if (name.endsWith(".jsonl") && modified(path) >= today) {
+        readCodex(path)
+      }
+    }
+  }
+  // Yesterday's sessions leave the list at midnight.
+  for (const [path, session] of sessions) {
+    if (modified(path) < today && session.updated < today) {
+      sessions.delete(path)
+      readers.delete(path)
+    }
+  }
+  const output = [...sessions.values()].reduce((sum, session) => sum + session.output, 0)
+  const now = Date.now()
+  if (cloudOutput >= 0 && cloudSampledAt) {
+    pushHistory(
+      cloudFlow,
+      (Math.max(0, output - cloudOutput) / Math.max(0.001, (now - cloudSampledAt) / 1000)) * 60,
+    )
+  }
+  cloudOutput = output
+  cloudSampledAt = now
+}
+
+async function readInfo() {
+  const [version, build, hardware, displays, sysctl] = await Promise.all([
+    run("sw_vers", ["-productVersion"]),
+    run("sw_vers", ["-buildVersion"]),
+    run("sysctl", ["-n", "hw.model"]),
+    run("system_profiler", ["SPDisplaysDataType", "SPHardwareDataType"]),
+    run("sysctl", [
+      "hw.perflevel0.name",
+      "hw.perflevel0.logicalcpu",
+      "hw.perflevel1.name",
+      "hw.perflevel1.logicalcpu",
+    ]),
+  ])
+  info.macos = version.trim()
+  info.build = build.trim()
+  info.model = displays.match(/Model Name: (.+)/)?.[1]?.trim() ?? hardware.trim()
+  const resolution = displays.match(/Resolution: (\d+) x (\d+)/)
+  if (resolution) {
+    info.display = `${resolution[1]}×${resolution[2]}`
+    info.pixels = Number(resolution[1]) * Number(resolution[2])
+  }
+  const value = (key: string) => sysctl.match(new RegExp(`${key}: (.+)`))?.[1]?.trim() ?? ""
+  info.perf0 = {
+    name: value("hw.perflevel0.name") || "P",
+    count: Number(value("hw.perflevel0.logicalcpu")),
+  }
+  info.perf1 = {
+    name: value("hw.perflevel1.name") || "E",
+    count: Number(value("hw.perflevel1.logicalcpu")),
+  }
+  // 0 means macOS's default: about three quarters of memory on Macs with more than 36 GB, two
+  // thirds below. Raising it with sysctl is how people fit bigger models, and a reboot resets it.
+  const limit = Number((await run("sysctl", ["-n", "iogpu.wired_limit_mb"])).trim()) || 0
+  info.gpuCapSet = limit > 0
+  if (limit > 0) {
+    info.gpuCap = limit * 1024 * 1024
+    return
+  }
+  // Without a limit set, Metal's own recommendation is the cap (84% of memory on this Mac, not the
+  // 75% often quoted). Only Metal knows it, so ask Swift once; the guess stands if it can't.
+  info.gpuCap = info.memory * (info.memory > 36 * 1024 ** 3 ? 0.75 : 0.67)
+  const metal = Number(
+    (
+      await run("swift", [
+        "-e",
+        "import Metal; print(MTLCreateSystemDefaultDevice()?.recommendedMaxWorkingSetSize ?? 0)",
+      ])
+    ).trim(),
+  )
+  if (metal > 0) {
+    info.gpuCap = metal
+  }
+}
+
+function every(ms: number, task: () => unknown) {
+  let busy = false
+  const tick = async () => {
+    if (busy || state.paused) {
+      return
+    }
+    busy = true
+    try {
+      await task()
+    } finally {
+      busy = false
+    }
+  }
+  void tick()
+  setInterval(tick, ms).unref()
+}
+
+void readInfo()
+every(1000, () => {
+  sampleCpu()
+  return Promise.all([sampleGpu(), sampleMemory(), sampleNetwork()])
+})
+every(2000, samplePower)
+every(2000, sampleProcesses)
+watchFootprints()
+every(15000, sampleDisk)
+every(1000, sampleModels)
+every(2000, sampleCloud)
+
+// --- Facts, worked out from what's sampled.
+let factIndex = 0
+let factChanged = 0
+let factSkip = false
+function facts() {
+  const uptime = Date.now() / 1000 - info.boot
+  const list: string[] = []
+  const cores = state.cores.length
+  list.push(
+    `Since boot, ${cores} cores × ~4 GHz have had about ${big(uptime * cores * 4e9)} clock ticks to play with.`,
+  )
+  list.push(
+    `Light has traveled ${((uptime * 299792.458) / 149597870.7).toFixed(0)} AU since you last rebooted.`,
+  )
+  list.push(
+    `The Earth has spun ${((uptime / 86164.1) * 360).toFixed(0)}° under this Mac since it booted.`,
+  )
+  list.push(
+    `${bytes(info.memory, 0)} of RAM is ${big(info.memory / 4096)} Apollo Guidance Computers' worth of erasable memory.`,
+  )
+  if (state.disk.free) {
+    list.push(
+      `Free disk: ${bytes(state.disk.free)} — that's ${big(state.disk.free / 1474560)} 3.5" floppies.`,
+    )
+  }
+  if (state.net.rxTotal) {
+    list.push(
+      `Downloaded since boot: ${bytes(state.net.rxTotal)}, or ${big(state.net.rxTotal / 1_276_201)} copies of Moby-Dick.`,
+    )
+  }
+  if (state.battery.present && state.battery.health) {
+    const health = state.battery.health * 100
+    list.push(
+      `Battery holds ${health.toFixed(1)}% of its design capacity after ${state.battery.cycles} cycles${health > 100 ? " — better than new!" : "."}`,
+    )
+  }
+  if (info.pixels) {
+    list.push(
+      `Your ${info.display} display is pushing ${big(info.pixels)} pixels; at 120 Hz that's ${big(info.pixels * 120)} a second.`,
+    )
+  }
+  if (info.gpuCores) {
+    list.push(
+      `${info.gpuCores} GPU cores are sharing ${bytes(state.gpu.memory)} of unified memory right now.`,
+    )
+  }
+  // The loaded models: what they're doing, put in terms a person can picture. A token is about
+  // three quarters of a word, a paperback page about 250 words, a fast typist about 1.3 tokens a second.
+  const system = list.splice(0)
+  const loaded = [...models.values()]
+  if (loaded.length > 1) {
+    const weights = loaded.reduce((sum, model) => sum + model.size, 0)
+    list.push(
+      `${loaded.length} models are loaded at once: ${bytes(weights)} of weights sitting in unified memory, ${((weights / info.memory) * 100).toFixed(0)}% of all your RAM.`,
+    )
+  }
+  for (const model of loaded) {
+    const name = model.name
+    const metric = (key: string) => model.metrics.get(key) ?? 0
+    const out = metric("tokens_predicted_total")
+    if (out) {
+      list.push(
+        `${name} has written ${short(out)} tokens this session — roughly ${short(out * 0.75)} words, or ${((out * 0.75) / 250).toFixed(0)} paperback pages.`,
+      )
+    }
+    for (const slot of model.slots) {
+      if (!slot.busy) {
+        continue
+      }
+      const used = slot.prompt + slot.decoded
+      const pages = (used * 0.75) / 250
+      list.push(
+        slot.decoded > 0
+          ? `Right now ${name} is ${short(slot.decoded)} tokens into a reply, with ${short(slot.prompt)} tokens of conversation behind it — about ${pages.toFixed(0)} pages it's keeping in mind.`
+          : `Right now ${name} is reading a ${short(slot.prompt)}-token prompt (about ${pages.toFixed(0)} pages), ${short(slot.cached)} of it already cached from last time.`,
+      )
+      if (slot.ctx) {
+        list.push(
+          `That conversation fills ${((used / slot.ctx) * 100).toFixed(1)}% of ${name}'s ${tokens(slot.ctx)} window: room for about ${short(((slot.ctx - used) * 0.75) / 250)} more pages before it has to forget.`,
+        )
+      }
+    }
+    const speed = model.rate || model.lastRate
+    if (speed) {
+      list.push(
+        `At ${speed.toFixed(0)} tok/s, ${name} writes about ${(speed / 1.3).toFixed(0)}× faster than a fast typist, a paperback page every ${(250 / 0.75 / speed).toFixed(1)}s.`,
+      )
+    }
+    const prefill = metric("prompt_tokens_total") / Math.max(0.001, metric("prompt_seconds_total"))
+    if (prefill > 1) {
+      list.push(
+        `${name} reads at ${short(prefill)} tok/s: a 300-page novel (~100K tokens) in ${(100_000 / prefill).toFixed(0)} seconds.`,
+      )
+    }
+    const reused = metric("prompt_tokens_cached_total")
+    if (reused && prefill > 1) {
+      list.push(
+        `${name}'s prompt cache has reused ${short(reused)} tokens, saving about ${compactDuration(reused / prefill)} of rereading.`,
+      )
+    }
+    const accepted = metric("spec_decode_num_accepted_tokens_total")
+    const drafted = metric("spec_decode_num_draft_tokens_total")
+    if (accepted && drafted) {
+      list.push(
+        `${name}'s ${model.spec || "draft"} drafter guessed ${short(accepted)} of ${short(drafted)} tokens right (${((accepted / drafted) * 100).toFixed(0)}%): that's ${out ? ((accepted / out) * 100).toFixed(0) : "?"}% of everything it wrote, nearly free.`,
+      )
+    }
+    if (model.size && model.params) {
+      const params =
+        Number.parseFloat(model.params) *
+        (/b/i.test(model.params) ? 1e9 : /m/i.test(model.params) ? 1e6 : 1)
+      if (params) {
+        list.push(
+          `${name} squeezes ${model.params} parameters into ${bytes(model.size)}: ${((model.size * 8) / params).toFixed(1)} bits each, down from 16.`,
+        )
+      }
+    } else if (model.size) {
+      list.push(
+        `${name} weighs ${bytes(model.size)}: ${big(model.size / 1474560)} floppies of pure weights.`,
+      )
+    }
+    if (model.maxCtx > model.ctx && model.ctx) {
+      list.push(
+        `${name} could hold ${tokens(model.maxCtx)} tokens of context (~${short((model.maxCtx * 0.75) / 250)} pages) but is loaded with ${tokens(model.ctx)}.`,
+      )
+    }
+    const unloads = model.notes.find((note) => note.startsWith("unloads in"))
+    if (unloads) {
+      list.push(
+        `${name} ${unloads.replace("unloads", "goes back to disk")} unless someone talks to it.`,
+      )
+    }
+  }
+
+  const cloud = [...sessions.values()]
+  const cloudOut = cloud.reduce((sum, session) => sum + session.output, 0)
+  const cloudCost = cloud.reduce((sum, session) => sum + session.cost, 0)
+  if (cloudOut) {
+    list.push(
+      `Cloud agents wrote ${short(cloudOut)} tokens today${cloudCost >= 0.01 ? `, about $${cloudCost.toFixed(2)} at API list prices` : ""}: roughly ${((cloudOut * 0.75) / 250).toFixed(0)} pages.`,
+    )
+  }
+  // What the cache saved: every cached token billed at the cache price instead of full input.
+  let cacheSaved = 0
+  for (const session of cloud) {
+    const prices = priceOf(session.model)
+    if (prices) {
+      cacheSaved += (session.cached * ((prices[0] ?? 0) - (prices[2] ?? 0))) / 1e6
+    }
+  }
+  if (cacheSaved >= 0.01) {
+    list.push(`Prompt caching saved your cloud sessions about $${cacheSaved.toFixed(2)} today.`)
+  }
+  const busiest = cloud.toSorted((a, b) => b.output - a.output)[0]
+  if (busiest?.output) {
+    list.push(
+      `The chattiest cloud session today is "${truncate(busiest.title || busiest.project, 40)}" (${shortModel(busiest.model)}), ${short(busiest.output)} tokens out.`,
+    )
+  }
+  const saved = localSavings()
+  if (saved.out && saved.cost >= 0.01) {
+    list.push(
+      `Your local models wrote ${short(saved.out)} tokens that would have cost about $${saved.cost.toFixed(2)} on Claude Sonnet 5.5.`,
+    )
+  }
+  if (state.processCount) {
+    list.push(
+      `${state.processCount} processes are alive. The busiest is ${state.procs[0]?.name ?? "?"}.`,
+    )
+  }
+  const about = list.splice(0)
+
+  if (state.mem.swapUsed > 1024 ** 3) {
+    list.push(`${bytes(state.mem.swapUsed)} is swapped out: your SSD is moonlighting as RAM.`)
+  }
+  list.unshift(...system)
+  // Every other fact is about the loaded models, so what they're doing comes round often.
+  const mixed: string[] = []
+  for (let at = 0; at < Math.max(list.length, about.length); at++) {
+    const own = list[at]
+    const model = about[at]
+    if (own) {
+      mixed.push(own)
+    }
+    if (model) {
+      mixed.push(model)
+    }
+  }
+  return mixed
+}
+
+// --- Drawing.
+const cpuChart = createChart()
+const gpuChart = createChart()
+
+function panel(frame: Frame, rect: Rect, title: string, color: Color) {
+  return drawBox(frame.cells, rect, {
+    style: frame.styles.style({ fg: FAINT }),
+    title,
+    titleStyle: frame.styles.style({ fg: color, bold: true }),
+  })
+}
+
+function label(
+  frame: Frame,
+  x: number,
+  y: number,
+  name: string,
+  value: string,
+  clip: Rect,
+  color: Color = TEXT,
+) {
+  const end = text(frame, x, y, name, { fg: MUTED }, clip)
+  return text(frame, end + 1, y, value, { fg: color, bold: true }, clip)
+}
+
+function meterRow(
+  frame: Frame,
+  rect: Rect,
+  y: number,
+  name: string,
+  share: number,
+  value: string,
+  color?: Color,
+) {
+  if (y >= rect.y + rect.rows) {
+    return
+  }
+  const nameWidth = Math.max(9, name.length + 1)
+  const valueWidth = Math.max(7, value.length + 1)
+  text(frame, rect.x, y, name, { fg: MUTED }, rect)
+  const fill = color ?? heat(share)
+  drawMeter(
+    frame,
+    {
+      x: rect.x + nameWidth,
+      y,
+      columns: Math.max(0, rect.columns - nameWidth - valueWidth),
+      rows: 1,
+    },
+    share,
+    { style: { fg: fill }, track: { fg: "#262626" } },
+  )
+  const right = rect.x + rect.columns
+  text(frame, right - value.length, y, value, { fg: fill, bold: true }, rect)
+}
+
+// Per-core bars, rising from the bottom in eighths, colored by cluster.
+function drawCores(frame: Frame, rect: Rect) {
+  const count = shown.cores.length
+  if (!count || rect.rows < 2) {
+    return
+  }
+  // On Apple silicon the lower performance level is numbered first.
+  const firstLevel = info.perf1.count || 0
+  const barWidth = Math.max(1, Math.min(3, Math.floor((rect.columns + 1) / count) - 1))
+  const span = count * (barWidth + 1) - 1
+  const left = rect.x + Math.max(0, Math.floor((rect.columns - span) / 2))
+  const height = rect.rows - 1
+  const BARS = " ▁▂▃▄▅▆▇█"
+  for (let core = 0; core < count; core++) {
+    const share = shown.cores[core] ?? 0
+    const color = core < firstLevel ? TEAL : PINK
+    const style = frame.styles.style({ fg: share > 0.85 ? RED : color })
+    const x = left + core * (barWidth + 1)
+    const eighths = Math.round(share * height * 8)
+    for (let row = 0; row < height; row++) {
+      const fromBottom = height - 1 - row
+      const level = Math.max(0, Math.min(8, eighths - fromBottom * 8))
+      const glyph = level === 0 ? "·" : (BARS[level] ?? "█")
+      text(
+        frame,
+        x,
+        rect.y + row,
+        glyph.repeat(barWidth),
+        level === 0 ? { fg: "#262626" } : style,
+        rect,
+      )
+    }
+  }
+  const legend = info.perf1.count
+    ? `■ ${info.perf1.count} ${info.perf1.name}  ■ ${info.perf0.count} ${info.perf0.name}`
+    : `${count} cores`
+  const at = rect.x + Math.max(0, Math.floor((rect.columns - legend.length) / 2))
+  if (info.perf1.count) {
+    const half = `■ ${info.perf1.count} ${info.perf1.name}  `
+    text(frame, at, rect.y + height, half, { fg: TEAL }, rect)
+    text(
+      frame,
+      at + half.length,
+      rect.y + height,
+      `■ ${info.perf0.count} ${info.perf0.name}`,
+      { fg: PINK },
+      rect,
+    )
+  } else {
+    text(frame, at, rect.y + height, legend, { fg: MUTED }, rect)
+  }
+}
+
+function drawCpu(frame: Frame, rect: Rect) {
+  const inner = panel(frame, rect, `CPU · ${info.chip}`, TEAL)
+  if (inner.rows < 3) {
+    return
+  }
+  const pct = `${(shown.cpu * 100).toFixed(0)}%`
+  const load = state.load.map((value) => value.toFixed(2)).join(" ")
+  const end = label(frame, inner.x, inner.y, "total", pct, inner, heat(shown.cpu))
+  label(frame, end + 3, inner.y, "load", load, inner)
+  const body = { ...inner, y: inner.y + 1, rows: inner.rows - 1 }
+  const [bars, chart] = split(body, "rows", [-1, -1])
+  if (bars) {
+    drawCores(frame, bars)
+  }
+  if (chart && chart.rows > 1) {
+    cpuChart.draw(frame, chart, {
+      series: [{ values: recent(state.cpuHistory, (chart.columns - 5) * 2), style: { fg: TEAL } }],
+      min: 0,
+      max: 100,
+      format: (value) => `${Math.round(value)}%`,
+    })
+  }
+}
+
+function drawGpu(frame: Frame, rect: Rect) {
+  const inner = panel(frame, rect, `GPU · ${info.gpuCores || "?"} cores · Metal`, VIOLET)
+  if (inner.rows < 3) {
+    return
+  }
+  meterRow(frame, inner, inner.y, "device", shown.gpu, `${(shown.gpu * 100).toFixed(0)}%`, VIOLET)
+  meterRow(
+    frame,
+    inner,
+    inner.y + 1,
+    "renderer",
+    shown.renderer,
+    `${(shown.renderer * 100).toFixed(0)}%`,
+    PINK,
+  )
+  meterRow(
+    frame,
+    inner,
+    inner.y + 2,
+    "tiler",
+    shown.tiler,
+    `${(shown.tiler * 100).toFixed(0)}%`,
+    BLUE,
+  )
+  if (inner.rows > 3) {
+    label(frame, inner.x, inner.y + 3, "gpu memory", bytes(state.gpu.memory), inner, VIOLET)
+  }
+  const chart = { ...inner, y: inner.y + 5, rows: inner.rows - 5 }
+  if (chart.rows > 1) {
+    gpuChart.draw(frame, chart, {
+      series: [
+        { values: recent(state.rendererHistory, (chart.columns - 5) * 2), style: { fg: PINK } },
+        { values: recent(state.gpuHistory, (chart.columns - 5) * 2), style: { fg: VIOLET } },
+      ],
+      min: 0,
+      max: 100,
+      format: (value) => `${Math.round(value)}%`,
+    })
+  }
+}
+
+function drawMemory(frame: Frame, rect: Rect) {
+  const inner = panel(frame, rect, `Memory · ${bytes(info.memory, 0)} unified`, BLUE)
+  const used = state.mem.used / info.memory
+  meterRow(frame, inner, inner.y, "used", used, bytes(state.mem.used), BLUE)
+  meterRow(
+    frame,
+    inner,
+    inner.y + 1,
+    "wired",
+    state.mem.wired / info.memory,
+    bytes(state.mem.wired),
+    AMBER,
+  )
+  meterRow(
+    frame,
+    inner,
+    inner.y + 2,
+    "compress",
+    state.mem.compressed / info.memory,
+    bytes(state.mem.compressed),
+    PINK,
+  )
+  meterRow(
+    frame,
+    inner,
+    inner.y + 3,
+    "cached",
+    state.mem.cached / info.memory,
+    bytes(state.mem.cached),
+    MUTED,
+  )
+  const swap = state.mem.swapTotal ? state.mem.swapUsed / state.mem.swapTotal : 0
+  meterRow(
+    frame,
+    inner,
+    inner.y + 4,
+    "swap",
+    swap,
+    bytes(state.mem.swapUsed),
+    swap > 0.8 ? RED : TEAL,
+  )
+  const spark = { ...inner, y: inner.y + 5, rows: inner.rows - 5 }
+  if (spark.rows > 0) {
+    drawSparkline(frame, spark, state.memHistory, { min: 0, max: 100, style: { fg: BLUE } })
+  }
+}
+
+function drawPower(frame: Frame, rect: Rect) {
+  const b = state.battery
+  const inner = panel(frame, rect, "Power", GREEN)
+  if (!b.present) {
+    text(
+      frame,
+      inner.x,
+      inner.y,
+      "No battery — plugged into the wall for life.",
+      { fg: MUTED },
+      inner,
+    )
+    return
+  }
+  const color = b.percent < 0.2 ? RED : b.percent < 0.4 ? AMBER : GREEN
+  const status = b.charging ? "⚡ charging" : b.external ? "🔌 on AC" : "🔋 on battery"
+  meterRow(frame, inner, inner.y, "charge", b.percent, `${(b.percent * 100).toFixed(0)}%`, color)
+  if (b.mode) {
+    const badge = ` ${b.mode} `
+    const modeColor = b.mode === "Low Power" ? AMBER : b.mode === "High Power" ? GREEN : FAINT
+    text(
+      frame,
+      inner.x + inner.columns - badge.length,
+      inner.y + 1,
+      badge,
+      { fg: modeColor, inverse: b.mode !== "Automatic" },
+      inner,
+    )
+  }
+  let end = text(frame, inner.x, inner.y + 1, status, { fg: TEXT }, inner)
+  if (b.remaining && !b.external) {
+    text(frame, end + 2, inner.y + 1, `${b.remaining} left`, { fg: MUTED }, inner)
+  }
+  const flow = b.watts >= 0 ? "in " : "out"
+  end = label(
+    frame,
+    inner.x,
+    inner.y + 2,
+    `power ${flow}`,
+    `${Math.abs(b.watts).toFixed(1)} W`,
+    inner,
+    b.watts >= 0 ? GREEN : AMBER,
+  )
+  if (b.adapter) {
+    label(frame, end + 2, inner.y + 2, "adapter", `${b.adapter} W`, inner)
+  }
+  end = label(
+    frame,
+    inner.x,
+    inner.y + 3,
+    "health",
+    `${(b.health * 100).toFixed(1)}%`,
+    inner,
+    b.health >= 0.8 ? GREEN : AMBER,
+  )
+  label(frame, end + 2, inner.y + 3, "cycles", String(b.cycles), inner)
+  const spark = { ...inner, y: inner.y + 4, rows: inner.rows - 4 }
+  if (spark.rows > 0) {
+    drawSparkline(frame, spark, state.wattHistory, {
+      min: 0,
+      style: { fg: b.watts >= 0 ? GREEN : AMBER },
+    })
+  }
+}
+
+function drawNetwork(frame: Frame, rect: Rect) {
+  const inner = panel(frame, rect, "Network & Disk", AMBER)
+  const half = Math.floor(inner.columns / 2)
+  label(frame, inner.x, inner.y, "↓", `${bytes(state.net.rx)}/s`, inner, BLUE)
+  label(frame, inner.x + half, inner.y, "↑", `${bytes(state.net.tx)}/s`, inner, PINK)
+  const graphs = { ...inner, y: inner.y + 1, rows: Math.max(0, inner.rows - 3) }
+  if (graphs.rows > 0) {
+    const [down, up] = split(graphs, "columns", [-1, -1], 1)
+    if (down && up) {
+      drawSparkline(frame, down, state.rxHistory, { style: { fg: BLUE } })
+      drawSparkline(frame, up, state.txHistory, { style: { fg: PINK } })
+    }
+  }
+  const y = inner.y + inner.rows - 2
+  if (state.disk.total && y > inner.y) {
+    text(
+      frame,
+      inner.x,
+      y,
+      `total ↓ ${bytes(state.net.rxTotal)}  ↑ ${bytes(state.net.txTotal)}`,
+      { fg: MUTED },
+      inner,
+    )
+    meterRow(
+      frame,
+      inner,
+      y + 1,
+      "disk",
+      state.disk.used / state.disk.total,
+      `${bytes(state.disk.free, 0)} free`,
+      AMBER,
+    )
+  }
+}
+
+// Noise: a daemon or small app doing nothing. Shown again the moment it does something.
+function quiet(app: AppUsage) {
+  return (
+    !app.model &&
+    app.cpu < (app.system ? 5 : 1) &&
+    app.gpu < 0.02 &&
+    app.memory < (app.system ? 1024 ** 3 : 256 * 1024 ** 2)
+  )
+}
+
+function quitWorthy(app: AppUsage) {
+  return !app.model && !app.system && app.memory >= 2 * 1024 ** 3
+}
+
+// The apps, as a memory budget: memory decides whether a model fits, so the models come first,
+// then whatever else holds memory, the GPU or the CPU. Idle daemons fold into one line.
+function drawProcesses(frame: Frame, rect: Rect) {
+  const inner = panel(frame, rect, `Apps by ${state.sortBy} · ◆ model ↓ quit ! GPU`, RED)
+  if (inner.rows < 2) {
+    return
+  }
+  const total = info.memory
+  const free = Math.max(0, total - state.mem.used)
+  const freeShare = free / total
+  const paging = state.mem.swapping
+  const bottom = inner.y + inner.rows
+  const roomy = inner.rows >= 9
+  let y = inner.y
+
+  // What quitting would give back: the biggest apps that aren't models or the system.
+  const candidates = state.procs.filter(quitWorthy).toSorted((a, b) => b.memory - a.memory)
+  const tight = freeShare < 0.15 || paging > 0
+  const freed = candidates.slice(0, 2).reduce((sum, app) => sum + app.memory, 0)
+  const advice = tight && candidates.length ? `quit ↓ → +${bytes(freed, 0)}` : ""
+
+  if (roomy) {
+    meterRow(
+      frame,
+      inner,
+      y++,
+      "free",
+      freeShare,
+      `${bytes(free)} of ${bytes(total, 0)}`,
+      freeShare < 0.1 ? RED : freeShare < 0.2 ? AMBER : GREEN,
+    )
+    // What's allocated to the GPU against what Metal lets it have: the next model has to fit in
+    // the gap. Idle models can sit allocated with little of it in active use, shown after.
+    const gpuShare = info.gpuCap ? state.gpu.allocated / info.gpuCap : 0
+    meterRow(
+      frame,
+      inner,
+      y++,
+      "gpu alloc",
+      gpuShare,
+      `${bytes(state.gpu.allocated, 0)}/${bytes(info.gpuCap, 0)}${info.gpuCapSet ? "" : "*"}`,
+      gpuShare > 0.92 ? RED : gpuShare > 0.8 ? AMBER : VIOLET,
+    )
+  }
+  // Paging now is what slows a model; swap left over from hours ago isn't.
+  const pagingText = paging > 0 ? `paging ${bytes(paging)}/s` : "no paging"
+  let x = text(
+    frame,
+    inner.x,
+    y,
+    pagingText,
+    { fg: paging > 1024 ** 2 ? RED : paging > 0 ? AMBER : GREEN, bold: paging > 0 },
+    inner,
+  )
+  if (state.battery.mode === "Low Power") {
+    x = text(frame, x + 2, y, "low power: GPU −⅓", { fg: AMBER, bold: true }, inner)
+  }
+  if (advice) {
+    text(frame, x + 2, y, advice, { fg: AMBER }, inner)
+  } else if (roomy && !info.gpuCapSet && x < inner.x + inner.columns - 16) {
+    text(frame, inner.x + inner.columns - 14, y, "*Metal default", { fg: FAINT }, inner)
+  }
+  y++
+
+  const owners = new Set([...models.values()].map((model) => model.owner))
+  const busyModel = [...models.values()].some((model) => statusOf(model)[0] === "generating")
+  const modelApps = state.procs.filter((app) => app.model).toSorted((a, b) => b.memory - a.memory)
+  const hidden = state.procs.filter(quiet)
+  let others = state.procs.filter((app) => !app.model && !quiet(app))
+  if (state.sortBy === "gpu") {
+    others = others.filter((app) => app.gpu >= 0.02)
+  }
+  const key = (app: AppUsage) =>
+    state.sortBy === "gpu" ? app.gpu : state.sortBy === "cpu" ? app.cpu : app.memory
+  others = others.toSorted((a, b) => key(b) - key(a) || b.memory - a.memory)
+  const sorted = [...modelApps, ...others]
+
+  // Columns, narrowest first to go: CPU, then GPU. Names keep at least 12 cells.
+  const memWidth = 7
+  const showGpu = inner.columns >= 2 + 12 + memWidth + 5
+  const showCpu = inner.columns >= 2 + 12 + memWidth + 10
+  const nameWidth = inner.columns - 2 - memWidth - (showGpu ? 5 : 0) - (showCpu ? 5 : 0) - 1
+  const memX = inner.x + 2 + nameWidth + 1
+  const gpuX = memX + memWidth
+  const cpuX = gpuX + (showGpu ? 5 : 0)
+  const heading: StyleInput = { fg: FAINT, bold: true }
+  if (y < bottom - 1) {
+    text(frame, inner.x + 2, y, "APP", heading, inner)
+    text(frame, memX, y, "MEM".padStart(memWidth), heading, inner)
+    if (showGpu) {
+      text(frame, gpuX, y, "GPU".padStart(5), heading, inner)
+    }
+    if (showCpu) {
+      text(frame, cpuX, y, "CPU".padStart(5), heading, inner)
+    }
+    y++
+  }
+
+  const rows = Math.max(0, bottom - y - 1)
+  const shownApps = sorted.slice(0, rows)
+  for (const app of shownApps) {
+    const gpu = Math.min(1, app.gpu)
+    // A non-model app using the GPU while a model generates is taking time from it.
+    const competing = !app.model && !app.system && !owners.has(app.name) && busyModel && gpu > 0.05
+    const quit = tight && quitWorthy(app) && candidates.slice(0, 2).includes(app)
+    const marker = app.model ? "◆" : competing ? "!" : quit ? "↓" : " "
+    text(
+      frame,
+      inner.x,
+      y,
+      marker,
+      { fg: app.model ? GREEN : competing ? RED : AMBER, bold: true },
+      inner,
+    )
+    const suffix = app.model
+      ? ` ${shortOwner(app.name.replace(/ model$/, ""))}`
+      : app.count > 1
+        ? ` ×${app.count}`
+        : ""
+    const title = truncate(app.model || app.name, Math.max(4, nameWidth - suffix.length))
+    const after = text(
+      frame,
+      inner.x + 2,
+      y,
+      title,
+      { fg: app.system ? MUTED : TEXT, bold: Boolean(app.model) },
+      inner,
+    )
+    text(frame, after, y, suffix, { fg: FAINT }, { ...inner, columns: memX - inner.x - 1 })
+    // A model is meant to be big: only other apps get warning colors for their size.
+    const memShare = app.memory / total
+    const memColor = app.model ? GREEN : memShare > 0.1 ? AMBER : quit ? AMBER : BLUE
+    const memText = bytes(
+      app.memory,
+      app.memory >= 1024 ** 3 && app.memory < 10 * 1024 ** 3 ? 1 : 0,
+    )
+    text(frame, memX, y, memText.padStart(memWidth), { fg: memColor }, inner)
+    if (showGpu) {
+      const gpuText = gpu >= 0.005 ? `${(gpu * 100).toFixed(0)}%` : "·"
+      text(
+        frame,
+        gpuX,
+        y,
+        gpuText.padStart(5),
+        { fg: competing ? RED : gpu > 0.05 ? VIOLET : FAINT, bold: competing },
+        inner,
+      )
+    }
+    if (showCpu) {
+      const cpuText = app.cpu >= 0.5 ? `${app.cpu.toFixed(0)}%` : "·"
+      text(
+        frame,
+        cpuX,
+        y,
+        cpuText.padStart(5),
+        { fg: app.cpu > 100 ? RED : app.cpu > 25 ? AMBER : app.cpu >= 0.5 ? MUTED : FAINT },
+        inner,
+      )
+    }
+    y++
+  }
+  if (state.sortBy === "gpu" && !others.length && y < bottom - 1) {
+    text(frame, inner.x + 2, y, "nothing else on the GPU", { fg: GREEN }, inner)
+  }
+
+  // Everything not listed, counted and added up the same way.
+  const unlisted = [...hidden, ...sorted.slice(shownApps.length)]
+  const unlistedMemory = unlisted.reduce((sum, app) => sum + app.memory, 0)
+  text(
+    frame,
+    inner.x,
+    bottom - 1,
+    `+${unlisted.length} more · ${bytes(unlistedMemory)}`,
+    { fg: FAINT },
+    inner,
+  )
+}
+
+function drawModels(frame: Frame, rect: Rect) {
+  const list = [...models.values()].toSorted((a, b) => a.id.localeCompare(b.id))
+  const inner = panel(
+    frame,
+    rect,
+    list.length ? `Local models · ${list.length} loaded` : "Local models",
+    GREEN,
+  )
+  const bottom = inner.y + inner.rows
+  const shelf = [...installed].map(([app, count]) => `${app} ${count}`).join(" · ")
+  if (!list.length) {
+    text(frame, inner.x, inner.y, "Nothing loaded right now.", { fg: MUTED }, inner)
+    text(
+      frame,
+      inner.x,
+      inner.y + 1,
+      "llama.cpp, Ollama, LM Studio and MLX show up here.",
+      { fg: FAINT },
+      inner,
+    )
+    if (shelf) {
+      text(frame, inner.x, inner.y + 3, `installed · ${shelf}`, { fg: FAINT }, inner)
+    }
+    return
+  }
+  // Unless one was picked with m, follow whichever is generating.
+  const busy = list.find((model) => statusOf(model)[0] === "generating")
+  if (!pick.manual && busy) {
+    pick.id = busy.id
+  }
+  const model = list.find((candidate) => candidate.id === pick.id) ?? list[0]
+  if (!model) {
+    return
+  }
+  pick.id = model.id
+  const pulse = 0.5 + 0.5 * Math.sin(frame.time / 180)
+  let y = inner.y
+
+  // With more than one loaded, a line each, and the chosen one in full below.
+  const lines = list.length > 1 ? Math.min(list.length, Math.max(1, Math.floor(inner.rows / 4))) : 0
+  const sizeWidth = 9
+  for (let at = 0; at < lines; at++) {
+    const item = list[at]
+    if (!item) {
+      break
+    }
+    const [status, color] = statusOf(item)
+    const chosen = item.id === model.id
+    const live = status === "generating" || status === "reading prompt" || status === "busy"
+    text(frame, inner.x, y, chosen ? "▸" : " ", { fg: TEXT, bold: true }, inner)
+    text(
+      frame,
+      inner.x + 1,
+      y,
+      "●",
+      { fg: live ? rgb(pulse * 0.4, 0.5 + pulse * 0.5, 0.4) : FAINT },
+      inner,
+    )
+    const right = `${shortOwner(item.owner).padStart(9)} ${(item.size ? bytes(item.size, 0) : "").padStart(sizeWidth - 3)}  ${status.padEnd(10)}`
+    const nameWidth = Math.max(4, inner.columns - 3 - right.length - 1)
+    text(
+      frame,
+      inner.x + 3,
+      y,
+      truncate(item.name, nameWidth),
+      { fg: chosen ? TEXT : MUTED, bold: chosen },
+      inner,
+    )
+    const rightX = inner.x + inner.columns - right.length
+    text(frame, rightX, y, shortOwner(item.owner).padStart(9), { fg: FAINT }, inner)
+    text(
+      frame,
+      rightX + 10,
+      y,
+      (item.size ? bytes(item.size, 0) : "").padStart(sizeWidth - 3),
+      { fg: FAINT },
+      inner,
+    )
+    text(frame, rightX + 10 + sizeWidth - 1, y, status, { fg: color }, inner)
+    y++
+  }
+  if (lines) {
+    text(frame, inner.x, y++, "─".repeat(inner.columns), { fg: "#262626" }, inner)
+  } else {
+    const [status, color] = statusOf(model)
+    const live = status !== "idle" && status !== "offline"
+    const x = text(
+      frame,
+      inner.x,
+      y,
+      "●",
+      { fg: live ? rgb(pulse * 0.4, 0.5 + pulse * 0.5, 0.4) : FAINT },
+      inner,
+    )
+    text(
+      frame,
+      x + 1,
+      y,
+      truncate(model.name, inner.columns - status.length - 3),
+      { fg: TEXT, bold: true },
+      inner,
+    )
+    text(
+      frame,
+      inner.x + inner.columns - status.length,
+      y,
+      status,
+      { fg: color, bold: true },
+      inner,
+    )
+    y++
+  }
+
+  const via = model.owner === model.engine ? model.engine : `${model.engine} via ${model.owner}`
+  const about = [
+    model.params,
+    model.quant,
+    model.size ? `${bytes(model.size)} on disk` : "",
+    model.kind,
+    model.quant.toUpperCase().startsWith("UD-") ? "Unsloth Dynamic" : "",
+    model.vision ? "vision" : "",
+    via,
+  ]
+  text(frame, inner.x, y++, about.filter(Boolean).join(" · "), { fg: MUTED }, inner)
+  const setup = [
+    model.ctx
+      ? `ctx ${tokens(model.ctx)}${model.maxCtx > model.ctx ? ` of ${tokens(model.maxCtx)}` : ""}`
+      : "",
+    model.kv ? `KV ${model.kv}` : "",
+    model.flash ? "flash-attn" : "",
+    model.spec ? `spec ${model.spec}` : "",
+    model.uptime ? `up ${compactDuration(model.uptime)}` : "",
+  ]
+  text(frame, inner.x, y++, setup.filter(Boolean).join(" · "), { fg: FAINT }, inner)
+  if (model.notes.length) {
+    text(frame, inner.x, y++, model.notes.join(" · "), { fg: FAINT }, inner)
+  }
+  y++
+
+  const metric = (key: string) => model.metrics.get(key) ?? 0
+  const footer = 2
+  // A fine-tune: its loss so far, falling as it learns.
+  if (model.engine === "Unsloth" && model.history.length > 1 && y < bottom - footer - 1) {
+    text(frame, inner.x, y++, "loss", { fg: MUTED }, inner)
+    const graph = Math.min(4, bottom - footer - y)
+    drawSparkline(frame, { x: inner.x, y, columns: inner.columns, rows: graph }, model.history, {
+      min: 0,
+      style: { fg: AMBER },
+    })
+    y += graph
+  }
+  if (model.engine === "llama.cpp" && model.pid && y < bottom - footer) {
+    // Speed: live while it writes, the session's average otherwise.
+    const average =
+      metric("tokens_predicted_total") / Math.max(0.001, metric("tokens_predicted_seconds_total"))
+    const prefillAverage =
+      metric("prompt_tokens_total") / Math.max(0.001, metric("prompt_seconds_total"))
+    const live = model.rate > 0
+    const speed = live ? model.rate : average
+    let x = inner.x
+    if (live || model.metrics.size) {
+      x = label(
+        frame,
+        x,
+        y,
+        live ? "speed" : "session avg",
+        `${speed.toFixed(1)} tok/s`,
+        inner,
+        GREEN,
+      )
+    } else {
+      x = model.lastRate
+        ? label(frame, x, y, "last speed", `${model.lastRate.toFixed(1)} tok/s`, inner, GREEN)
+        : label(frame, x, y, "speed", "— no tokens yet", inner, MUTED)
+    }
+    const prefill = model.prefill > 0 ? model.prefill : prefillAverage
+    if (prefill) {
+      label(frame, x + 3, y, "prefill", `${short(prefill)} tok/s`, inner, AMBER)
+    }
+    y++
+    const graph = Math.min(3, Math.max(0, bottom - footer - y - model.slots.length - 2))
+    if (graph > 0) {
+      drawSparkline(frame, { x: inner.x, y, columns: inner.columns, rows: graph }, model.history, {
+        min: 0,
+        style: { fg: GREEN },
+      })
+      y += graph
+    }
+  }
+
+  const drafted = metric("spec_decode_num_draft_tokens_total")
+  const accepted = metric("spec_decode_num_accepted_tokens_total")
+  if (drafted && y < bottom - footer) {
+    meterRow(
+      frame,
+      inner,
+      y++,
+      "drafts",
+      accepted / drafted,
+      `${((accepted / drafted) * 100).toFixed(0)}% kept`,
+      VIOLET,
+    )
+  }
+  const fresh = metric("prompt_tokens_total")
+  const reused = metric("prompt_tokens_cached_total")
+  if (fresh + reused && y < bottom - footer) {
+    meterRow(
+      frame,
+      inner,
+      y++,
+      "cache",
+      reused / (fresh + reused),
+      `${((reused / (fresh + reused)) * 100).toFixed(0)}% reused`,
+      TEAL,
+    )
+  }
+
+  // Slots, each a conversation: how much of its context is filled, and what it's doing.
+  for (const slot of model.slots) {
+    if (y >= bottom - footer) {
+      break
+    }
+    const used = slot.busy ? slot.prompt + slot.decoded : 0
+    const doing = !slot.busy
+      ? "idle"
+      : slot.decoded > 0
+        ? `+${short(slot.decoded)} out`
+        : `${(((slot.cached + slot.processed) / Math.max(1, slot.prompt)) * 100).toFixed(0)}% read`
+    const value = slot.busy ? `${short(used)}/${tokens(slot.ctx)} ${doing}` : doing
+    const color = !slot.busy ? FAINT : slot.decoded > 0 ? GREEN : AMBER
+    meterRow(frame, inner, y++, `slot ${slot.id}`, slot.ctx ? used / slot.ctx : 0, value, color)
+  }
+
+  const out = metric("tokens_predicted_total")
+  const running = metric("requests_processing")
+  const queued = metric("requests_deferred")
+  const session = model.metrics.size
+    ? `session ${short(fresh + reused)} in · ${short(out)} out${running || queued ? ` · ${running} running, ${queued} queued` : ""}`
+    : shelf
+      ? `installed · ${shelf}`
+      : ""
+  text(frame, inner.x, bottom - 2, session, { fg: MUTED }, inner)
+  const meta = [
+    model.engine === "llama.cpp" && model.build ? `llama.cpp ${model.build}` : "",
+    model.endpoint.replace(/^https?:\/\//, ""),
+    model.rss ? `${bytes(model.rss)} rss` : "",
+    model.pid ? `pid ${model.pid}` : "",
+  ]
+  text(frame, inner.x, bottom - 1, meta.filter(Boolean).join(" · "), { fg: FAINT }, inner)
+}
+
+/** `claude-opus-5-5` reads as `opus 5.5`. */
+function shortModel(model: string) {
+  const claude = model.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?/)
+  return claude ? `${claude[1]} ${claude[2]}${claude[3] ? `.${claude[3]}` : ""}` : model || "?"
+}
+
+function ago(ms: number) {
+  const seconds = Math.max(0, ms / 1000)
+  return seconds < 5
+    ? "now"
+    : seconds < 60
+      ? `${Math.floor(seconds)}s`
+      : seconds < 3600
+        ? `${Math.floor(seconds / 60)}m`
+        : `${Math.floor(seconds / 3600)}h`
+}
+
+/** What the local models wrote, priced as if Claude Sonnet 5.5 had: what running them saved. */
+function localSavings() {
+  let out = 0
+  let fresh = 0
+  let reused = 0
+  for (const model of models.values()) {
+    out += model.metrics.get("tokens_predicted_total") ?? 0
+    fresh += model.metrics.get("prompt_tokens_total") ?? 0
+    reused += model.metrics.get("prompt_tokens_cached_total") ?? 0
+  }
+  return { out, cost: (fresh * 2 + reused * 0.1 + out * 10) / 1e6 }
+}
+
+function drawCloud(frame: Frame, rect: Rect) {
+  const all = [...sessions.values()]
+  const now = Date.now()
+  const working = all.filter((session) => now - session.updated < 30_000)
+  const spend = all.reduce((sum, session) => sum + session.cost, 0)
+  const title = `Cloud models · ${working.length} working${spend >= 0.01 ? ` · ~$${spend.toFixed(2)} today` : ""}`
+  const inner = panel(frame, rect, title, BLUE)
+  if (inner.rows < 1) {
+    return
+  }
+  if (!all.length) {
+    text(frame, inner.x, inner.y, "No cloud sessions today.", { fg: MUTED }, inner)
+    text(
+      frame,
+      inner.x,
+      inner.y + 1,
+      "Claude Code and Codex sessions show up here.",
+      { fg: FAINT },
+      inner,
+    )
+    return
+  }
+  const bottom = inner.y + inner.rows
+  const footer = Math.min(4, Math.max(0, inner.rows - 2))
+  const active = all
+    .filter((session) => now - session.updated < 15 * 60_000)
+    .toSorted((a, b) => b.updated - a.updated)
+  const pulse = 0.5 + 0.5 * Math.sin(frame.time / 200)
+  let y = inner.y
+  for (const session of active) {
+    if (y >= bottom - footer) {
+      break
+    }
+    const live = now - session.updated < 30_000
+    const dot = live ? rgb(0.3 * pulse, 0.5 + 0.2 * pulse, 0.7 + 0.3 * pulse) : FAINT
+    text(frame, inner.x, y, live ? "●" : "○", { fg: dot }, inner)
+    const doing = live ? session.activity || "thinking" : `idle ${ago(now - session.updated)}`
+    const right = ` ${shortModel(session.model).padEnd(9)} ${truncate(doing, 13).padEnd(13)}`
+    const nameWidth = Math.max(6, inner.columns - 2 - right.length)
+    const name = `${session.agent ? "↳ " : ""}${session.title || session.project || session.app}`
+    text(
+      frame,
+      inner.x + 2,
+      y,
+      truncate(name, nameWidth),
+      { fg: live ? TEXT : MUTED, bold: live && !session.agent },
+      inner,
+    )
+    const rightX = inner.x + inner.columns - right.length
+    text(frame, rightX, y, ` ${shortModel(session.model).padEnd(9)}`, { fg: FAINT }, inner)
+    text(frame, rightX + 11, y, truncate(doing, 13), { fg: live ? BLUE : FAINT }, inner)
+    y++
+  }
+  if (!active.length && y < bottom - footer) {
+    text(
+      frame,
+      inner.x,
+      y++,
+      `${all.length} sessions today, none in the last 15m`,
+      { fg: FAINT },
+      inner,
+    )
+  }
+
+  // The footer, from the bottom up, as room allows: savings, the Codex limit, today, and flow.
+  let row = bottom - 1
+  const saved = localSavings()
+  if (footer >= 1 && saved.out) {
+    text(
+      frame,
+      inner.x,
+      row--,
+      `local ${short(saved.out)} tok out ≈ $${saved.cost.toFixed(2)} on Sonnet`,
+      { fg: GREEN },
+      inner,
+    )
+  }
+  if (footer >= 2 && codexLimit.seen) {
+    const resets =
+      codexLimit.resets > now
+        ? ` · resets ${compactDuration((codexLimit.resets - now) / 1000)}`
+        : ""
+    const span =
+      codexLimit.window >= 10080
+        ? "wk"
+        : codexLimit.window >= 300
+          ? `${Math.round(codexLimit.window / 60)}h`
+          : "limit"
+    const share = codexLimit.used / 100
+    meterRow(
+      frame,
+      inner,
+      row--,
+      `codex ${span}`,
+      share,
+      `${codexLimit.used.toFixed(0)}%${resets}`,
+      share > 0.8 ? RED : share > 0.5 ? AMBER : BLUE,
+    )
+  }
+  const fresh = all.reduce((sum, session) => sum + session.input + session.written, 0)
+  const cached = all.reduce((sum, session) => sum + session.cached, 0)
+  const out = all.reduce((sum, session) => sum + session.output, 0)
+  if (footer >= 3) {
+    const hit = fresh + cached ? (cached / (fresh + cached)) * 100 : 0
+    text(
+      frame,
+      inner.x,
+      row--,
+      `today ${short(fresh + cached)} in (${hit.toFixed(0)}% cached) · ${short(out)} out`,
+      { fg: MUTED },
+      inner,
+    )
+  }
+  if (footer >= 4) {
+    const rate = cloudFlow[cloudFlow.length - 1] ?? 0
+    const flow = `${short(rate)} tok/min out`
+    text(frame, inner.x + inner.columns - flow.length, row, flow, { fg: BLUE }, inner)
+    drawSparkline(
+      frame,
+      { x: inner.x, y: row, columns: Math.max(0, inner.columns - flow.length - 1), rows: 1 },
+      cloudFlow,
+      {
+        min: 0,
+        style: { fg: BLUE },
+      },
+    )
+  }
+}
+
+// A plasma that runs faster and hotter the busier the GPU is.
+let auraPhase = 0
+function drawAura(frame: Frame, rect: Rect) {
+  const inner = panel(frame, rect, "GPU aura · fun facts", PINK)
+  if (inner.rows < 2) {
+    return
+  }
+  const list = facts()
+  if (factSkip) {
+    factSkip = false
+    factChanged = frame.time
+    factIndex++
+  } else if (frame.time - factChanged > 7000) {
+    factChanged = frame.time
+    factIndex++
+  }
+  const fact = list.length ? list[factIndex % list.length] : ""
+  const factRows = 3
+  const aura = { ...inner, rows: Math.max(0, inner.rows - factRows) }
+  const load = shown.gpu
+  auraPhase += (frame.delta / 1000) * (0.4 + load * 3)
+  const t = auraPhase
+  const w = Math.max(1, aura.columns)
+  const h = Math.max(1, aura.rows * 2)
+  drawShader(frame, aura, (x, y) => {
+    const u = x / w
+    const v = y / h
+    const a = Math.sin(u * 7 + t) + Math.sin(v * 9 - t * 1.3) + Math.sin((u + v) * 6 + t * 0.7)
+    const r = Math.sin(Math.sqrt((u - 0.5) ** 2 * 40 + (v - 0.5) ** 2 * 18) * 5 - t * 2)
+    const value = (a + r) / 4 + 0.5
+    const glow = 0.25 + load * 0.75
+    return rgb(
+      (0.45 + 0.55 * Math.sin(value * 6.28 + 0.0)) * glow,
+      (0.25 + 0.35 * Math.sin(value * 6.28 + 2.1)) * glow * (1 - load * 0.5),
+      (0.55 + 0.45 * Math.sin(value * 6.28 + 4.2)) * glow,
+    )
+  })
+  const lines = fact ? wrapText(`✦ ${fact}`, inner.columns) : []
+  for (let at = 0; at < Math.min(factRows, lines.length); at++) {
+    text(
+      frame,
+      inner.x,
+      aura.y + aura.rows + at,
+      lines[at] ?? "",
+      { fg: at === 0 ? TEXT : MUTED },
+      inner,
+    )
+  }
+}
+
+function wrapText(value: string, width: number) {
+  const words = value.split(" ")
+  const out: string[] = []
+  let line = ""
+  for (const word of words) {
+    if (line && line.length + 1 + word.length > width) {
+      out.push(line)
+      line = word
+    } else {
+      line = line ? `${line} ${word}` : word
+    }
+  }
+  if (line) {
+    out.push(line)
+  }
+  return out
+}
+
+function pad(value: number) {
+  return String(value).padStart(2, "0")
+}
+
+function drawHeader(frame: Frame, rect: Rect) {
+  const pulse = 0.5 + 0.5 * Math.sin(frame.time / 300)
+  const dot = rgb(0.2 + pulse * 0.8, 0.3 + pulse * 0.3, 0.6 + pulse * 0.4)
+  let x = text(frame, rect.x + 1, rect.y, "◉", { fg: dot }, rect)
+  x = text(frame, x + 1, rect.y, "macpulse", { fg: TEXT, bold: true }, rect)
+  const parts = [
+    info.host,
+    info.model,
+    info.chip,
+    info.macos ? `macOS ${info.macos} (${info.build})` : "",
+  ].filter(Boolean)
+  x = text(frame, x + 2, rect.y, parts.join(" · "), { fg: MUTED }, rect)
+  const uptime = `up ${duration(Date.now() / 1000 - info.boot)}`
+  const now = new Date()
+  const clock = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+  const right = `${uptime}  ${clock} `
+  if (rect.columns - right.length > x + 2) {
+    const y = rect.y
+    text(frame, rect.x + rect.columns - right.length, y, uptime, { fg: GREEN }, rect)
+    text(frame, rect.x + rect.columns - clock.length - 1, y, clock, { fg: TEXT, bold: true }, rect)
+  }
+}
+
+function drawFooter(frame: Frame, rect: Rect) {
+  const keys: [string, string][] = [
+    ["q", "quit"],
+    ["p", state.paused ? "resume" : "pause"],
+    ["f", "next fact"],
+    ["s", `sort apps: ${state.sortBy}`],
+    ...(models.size > 1 ? [["m", "next model"] as [string, string]] : []),
+  ]
+  let x = rect.x + 1
+  for (const [key, action] of keys) {
+    x = text(frame, x, rect.y, ` ${key} `, { fg: "#000000", bg: TEAL, bold: true }, rect)
+    x = text(frame, x + 1, rect.y, action, { fg: MUTED }, rect) + 2
+  }
+  const fps = `${frame.fps} fps`
+  text(frame, rect.x + rect.columns - fps.length - 1, rect.y, fps, { fg: FAINT }, rect)
+}
+
+function view(frame: Frame) {
+  const glide = Math.min(1, frame.delta / 250)
+  shown.cpu += (state.cpu - shown.cpu) * glide
+  shown.gpu += (state.gpu.device - shown.gpu) * glide
+  shown.renderer += (state.gpu.renderer - shown.renderer) * glide
+  shown.tiler += (state.gpu.tiler - shown.tiler) * glide
+  for (let core = 0; core < shown.cores.length; core++) {
+    const target = state.cores[core] ?? 0
+    shown.cores[core] = (shown.cores[core] ?? 0) + (target - (shown.cores[core] ?? 0)) * glide
+  }
+
+  const [header, top, middle, bottom, footer] = split(frame.rect, "rows", [1, -4, 8, -5, 1])
+  if (header) {
+    drawHeader(frame, header)
+  }
+  if (top) {
+    const [cpu, gpu] = split(top, "columns", [-1, -1])
+    if (cpu && gpu) {
+      drawCpu(frame, cpu)
+      drawGpu(frame, gpu)
+    }
+  }
+  if (middle) {
+    const [mem, power, net] = split(middle, "columns", [-1, -1, -1])
+    if (mem && power && net) {
+      drawMemory(frame, mem)
+      drawPower(frame, power)
+      drawNetwork(frame, net)
+    }
+  }
+  if (bottom) {
+    const [procs, modelArea, aura] = split(bottom, "columns", [-3, -4, -3])
+    if (procs && modelArea && aura) {
+      drawProcesses(frame, procs)
+      drawModels(frame, modelArea)
+      // The cloud sessions take the top of the column; the aura gets what's left, if enough.
+      if (aura.rows >= 16) {
+        const [cloud, rest] = split(aura, "rows", [-3, -2])
+        if (cloud && rest) {
+          drawCloud(frame, cloud)
+          drawAura(frame, rest)
+        }
+      } else {
+        drawCloud(frame, aura)
+      }
+    }
+  }
+  if (footer) {
+    drawFooter(frame, footer)
+  }
+}
+
+const keys = (key: Key) => {
+  if (matchesShortcut(key, "q")) {
+    process.exit(0)
+  }
+  if (matchesShortcut(key, "p")) {
+    state.paused = !state.paused
+    return true
+  }
+  if (matchesShortcut(key, "m")) {
+    const ids = [...models.keys()].toSorted((a, b) => a.localeCompare(b))
+    const at = Math.max(0, ids.indexOf(pick.id))
+    pick.id = ids[(at + 1) % Math.max(1, ids.length)] ?? ""
+    pick.manual = true
+    return true
+  }
+  if (matchesShortcut(key, "s")) {
+    state.sortBy = state.sortBy === "memory" ? "gpu" : state.sortBy === "gpu" ? "cpu" : "memory"
+    return true
+  }
+  if (matchesShortcut(key, "f")) {
+    factSkip = true
+    return true
+  }
+  return false
+}
+
+// MACPULSE_SNAPSHOT=1 prints one screen as text after a few samples, without a terminal.
+if (process.env.MACPULSE_SNAPSHOT) {
+  const app = createTestApp({
+    fps: 30,
+    view,
+    keys,
+    columns: Number(process.env.COLUMNS ?? 140),
+    rows: Number(process.env.LINES ?? 44),
+  })
+  setTimeout(() => {
+    for (const shortcut of (process.env.MACPULSE_PRESS ?? "").split(" ").filter(Boolean)) {
+      app.press(shortcut)
+    }
+    for (let at = 0; at < 40; at++) {
+      app.advance(100)
+    }
+    console.log(app.screen())
+    if (process.env.MACPULSE_FACTS) {
+      console.log(
+        facts()
+          .map((fact) => `✦ ${fact}`)
+          .join("\n"),
+      )
+    }
+    process.exit(0)
+  }, 6500)
+} else {
+  runApp({ fps: 30, view, keys })
+}
