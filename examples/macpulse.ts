@@ -1,5 +1,15 @@
 import { execFile, spawn } from "node:child_process"
-import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs"
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { cpus, homedir, hostname, loadavg, totalmem, uptime as osUptime } from "node:os"
 import {
   type Color,
@@ -129,6 +139,10 @@ const state = {
   gpuHistory: [] as number[],
   rendererHistory: [] as number[],
   mem: { used: 0, wired: 0, compressed: 0, cached: 0, swapUsed: 0, swapTotal: 0, swapping: 0 },
+  /** The kernel's memory pressure: 1 normal, 2 warning, 4 critical. */
+  pressure: 1,
+  /** Thermal pressure: 0 nominal, 1 moderate, 2 heavy, 3 trapping, 4 sleeping. Above 0 the chip slows. */
+  thermal: 0,
   memHistory: [] as number[],
   net: { rx: 0, tx: 0, rxTotal: 0, txTotal: 0 },
   rxHistory: [] as number[],
@@ -203,7 +217,12 @@ async function sampleGpu() {
 const lastPaging = { out: 0, at: 0 }
 
 async function sampleMemory() {
-  const [vm, swap] = await Promise.all([run("vm_stat", []), run("sysctl", ["-n", "vm.swapusage"])])
+  const [vm, swap, pressure] = await Promise.all([
+    run("vm_stat", []),
+    run("sysctl", ["-n", "vm.swapusage"]),
+    run("sysctl", ["-n", "kern.memorystatus_vm_pressure_level"]),
+  ])
+  state.pressure = Number(pressure.trim()) || 1
   const page = Number(vm.match(/page size of (\d+)/)?.[1] ?? 16384)
   const pages = (key: string) => Number(vm.match(new RegExp(`${key}:\\s+(\\d+)`))?.[1] ?? 0) * page
   const wired = pages("Pages wired down")
@@ -300,6 +319,8 @@ async function samplePower() {
       ? `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`
       : ""
   pushHistory(state.wattHistory, Math.abs(state.battery.watts))
+  const thermal = await run("notifyutil", ["-g", "com.apple.system.thermalpressurelevel"])
+  state.thermal = Number(thermal.trim().split(/\s+/)[1] ?? 0) || 0
 }
 
 // Helpers, renderers and services are folded into the app they belong to.
@@ -660,6 +681,12 @@ interface LocalModel {
   prefill: number
   history: number[]
   last: { predicted: number; prompt: number; at: number } | null
+  /** The server's totals when the last finished run was saved. */
+  mark: { predicted: number; seconds: number; prompt: number; promptSeconds: number } | null
+  /** The deepest a conversation got since then, in tokens. */
+  depth: number
+  /** When it last generated, 0 if not seen generating. */
+  activeAt: number
   seen: boolean
 }
 
@@ -706,6 +733,9 @@ function newModel(id: string, engine: string, owner: string, name: string): Loca
     prefill: 0,
     history: [],
     last: null,
+    mark: null,
+    depth: 0,
+    activeAt: 0,
     seen: true,
   }
 }
@@ -901,11 +931,166 @@ async function pollLlama(model: LocalModel) {
   }
   if (model.rate > 0) {
     model.lastRate = model.rate
+    model.activeAt = at
+  }
+  for (const slot of model.slots) {
+    if (slot.busy) {
+      model.depth = Math.max(model.depth, slot.prompt + slot.decoded)
+    }
+  }
+  // The totals only count finished requests, so whatever they gained is a finished run, timed by
+  // the server's own clock.
+  const done = {
+    predicted,
+    seconds: model.metrics.get("tokens_predicted_seconds_total") ?? 0,
+    prompt,
+    promptSeconds: model.metrics.get("prompt_seconds_total") ?? 0,
+  }
+  if (!model.mark || done.predicted < model.mark.predicted) {
+    model.mark = model.metrics.size ? done : null
+  } else if (done.predicted - model.mark.predicted >= 16 && done.seconds > model.mark.seconds) {
+    const written = done.predicted - model.mark.predicted
+    const read = done.prompt - model.mark.prompt
+    const reading = done.promptSeconds - model.mark.promptSeconds
+    saveRun(model, {
+      at,
+      rate: written / (done.seconds - model.mark.seconds),
+      prefill: reading > 0 ? read / reading : 0,
+      tokens: written,
+      depth: model.depth,
+      battery: state.battery.present && !state.battery.external,
+      low: state.battery.mode === "Low Power",
+      heat: state.thermal,
+    })
+    model.mark = done
+    model.depth = 0
   }
   if (seconds) {
     pushHistory(model.history, model.rate)
   }
   model.last = { predicted, prompt, at }
+}
+
+// --- Speed history: each finished run's speed, saved per model, so today's speed can be held
+// against what's normal for that model on this Mac.
+interface Run {
+  at: number
+  /** Tokens written a second, by the server's own clock. */
+  rate: number
+  /** Prompt tokens read a second. */
+  prefill: number
+  tokens: number
+  /** How deep the conversation was: speed falls as the context fills. */
+  depth: number
+  battery: boolean
+  low: boolean
+  heat: number
+}
+
+const SPEED_FILE = `${homedir()}/.config/macpulse/speeds.json`
+const speeds = loadSpeeds()
+let speedsDirty = false
+
+function loadSpeeds(): Record<string, Run[]> {
+  try {
+    const parsed = JSON.parse(readFileSync(SPEED_FILE, "utf8")) as Record<string, Run[]>
+    return parsed && typeof parsed === "object" ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function saveSpeeds() {
+  if (!speedsDirty) {
+    return
+  }
+  speedsDirty = false
+  try {
+    mkdirSync(SPEED_FILE.replace(/\/[^/]+$/, ""), { recursive: true })
+    writeFileSync(`${SPEED_FILE}.tmp`, JSON.stringify(speeds))
+    renameSync(`${SPEED_FILE}.tmp`, SPEED_FILE)
+  } catch {
+    // A read-only home only costs the history.
+  }
+}
+
+/** The same weights at the same quant are the same model, whichever app loaded them. */
+function speedKey(model: LocalModel) {
+  return model.quant && !model.name.toLowerCase().includes(model.quant.toLowerCase())
+    ? `${model.name} ${model.quant}`
+    : model.name
+}
+
+function saveRun(model: LocalModel, entry: Run) {
+  if (!Number.isFinite(entry.rate) || entry.rate <= 0) {
+    return
+  }
+  const key = speedKey(model)
+  const runs = speeds[key] ?? []
+  runs.push(entry)
+  speeds[key] = runs.slice(-500)
+  speedsDirty = true
+}
+
+function median(values: number[]) {
+  const sorted = values.toSorted((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2
+    ? (sorted[middle] ?? 0)
+    : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2
+}
+
+function speedStats(model: LocalModel) {
+  const runs = speeds[speedKey(model)] ?? []
+  if (runs.length < 3) {
+    return null
+  }
+  const latest = runs.slice(-50)
+  const best = runs.reduce((top, entry) => (entry.rate > top.rate ? entry : top))
+  return {
+    runs,
+    typical: median(latest.map((entry) => entry.rate)),
+    depth: median(latest.map((entry) => entry.depth)),
+    best,
+    tokens: runs.reduce((sum, entry) => sum + entry.tokens, 0),
+  }
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+function monthDay(ms: number) {
+  const date = new Date(ms)
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}`
+}
+
+/** What's slowing a model down right now, from what macpulse already watches. */
+function slowdowns(model: LocalModel, depth: number, usual: number) {
+  const reasons: string[] = []
+  const rival = [...models.values()].find(
+    (other) => other !== model && statusOf(other)[0] === "generating",
+  )
+  if (rival) {
+    reasons.push(`${rival.name} generating at the same time`)
+  }
+  if (state.battery.mode === "Low Power") {
+    reasons.push("Low Power Mode on")
+  }
+  if (state.battery.present && !state.battery.external) {
+    reasons.push("on battery")
+  }
+  if (state.thermal >= 1) {
+    reasons.push(state.thermal >= 2 ? "throttling hard for heat" : "chip throttling for heat")
+  }
+  if (state.mem.swapping > 1024 ** 2) {
+    reasons.push(`swapping ${bytes(state.mem.swapping, 0)}/s`)
+  }
+  const others = state.procs.filter((app) => !app.model).reduce((sum, app) => sum + app.gpu, 0)
+  if (others > 0.25) {
+    reasons.push(`other apps using ${(others * 100).toFixed(0)}% of the GPU`)
+  }
+  if (depth > 4096 && depth > usual * 2) {
+    reasons.push(`context ${tokens(depth)} deep (usually ${tokens(Math.max(1, usual))})`)
+  }
+  return reasons
 }
 
 async function sampleOllama() {
@@ -1744,6 +1929,8 @@ every(2000, sampleProcesses)
 watchFootprints()
 every(15000, sampleDisk)
 every(1000, sampleModels)
+every(10000, saveSpeeds)
+process.on("exit", saveSpeeds)
 if (SHOW_CLOUD) {
   every(2000, sampleCloud)
 }
@@ -2632,13 +2819,76 @@ function drawModels(frame: Frame, rect: Rect) {
       label(frame, x + 3, y, "prefill", `${short(prefill)} tok/s`, inner, AMBER)
     }
     y++
-    const graph = Math.min(3, Math.max(0, bottom - footer - y - model.slots.length - 2))
+    // Against its own history: is this speed normal for this model on this Mac?
+    const stats = speedStats(model)
+    const previous = stats?.runs[stats.runs.length - 1]
+    const current = live ? model.rate : (previous?.rate ?? 0)
+    if (stats && current && y < bottom - footer) {
+      const change = current / Math.max(0.001, stats.typical) - 1
+      const slow = change < -0.2
+      const fast = change > 0.1
+      const after = label(
+        frame,
+        inner.x,
+        y,
+        live ? "vs typical" : "last run vs typical",
+        `${stats.typical.toFixed(1)} tok/s`,
+        inner,
+        MUTED,
+      )
+      const verdict =
+        Math.abs(change) < 0.05
+          ? "  normal"
+          : `  ${change < 0 ? "▼" : "▲"} ${Math.abs(change * 100).toFixed(0)}% ${change < 0 ? "slower" : "faster"}`
+      text(frame, after, y, verdict, { fg: slow ? AMBER : fast ? GREEN : MUTED, bold: slow }, inner)
+      y++
+      if (slow && y < bottom - footer) {
+        const depth = live
+          ? Math.max(
+              0,
+              ...model.slots.filter((slot) => slot.busy).map((slot) => slot.prompt + slot.decoded),
+            )
+          : (previous?.depth ?? 0)
+        const reasons = slowdowns(model, depth, stats.depth)
+        text(
+          frame,
+          inner.x,
+          y++,
+          `why: ${reasons.length ? reasons.join(" · ") : "nothing obvious here"}`,
+          { fg: AMBER },
+          inner,
+        )
+      }
+    }
+    const graph = Math.min(
+      3,
+      Math.max(0, bottom - footer - y - model.slots.length - (stats ? 4 : 2)),
+    )
     if (graph > 0) {
       drawSparkline(frame, { x: inner.x, y, columns: inner.columns, rows: graph }, model.history, {
         min: 0,
         style: { fg: GREEN },
       })
       y += graph
+    }
+    if (stats && y < bottom - footer - model.slots.length - 1) {
+      const width = Math.min(inner.columns - 5, stats.runs.length)
+      text(frame, inner.x, y, "runs", { fg: FAINT }, inner)
+      drawSparkline(
+        frame,
+        { x: inner.x + 5, y, columns: width, rows: 1 },
+        stats.runs.slice(-width).map((entry) => entry.rate),
+        { min: 0, style: { fg: TEAL } },
+      )
+      y++
+      text(
+        frame,
+        inner.x,
+        y++,
+        `best ${stats.best.rate.toFixed(1)} tok/s (${monthDay(stats.best.at)}${stats.best.battery ? ", on battery" : ""}) · ${stats.runs.length} runs · ${short(stats.tokens)} tokens`,
+        { fg: FAINT },
+        inner,
+      )
     }
   }
 
@@ -2930,6 +3180,210 @@ function wrapText(value: string, width: number) {
   return out
 }
 
+// --- Trouble: a warning under the header before the Mac starts to choke, gone when it's over.
+interface Trouble {
+  kind: string
+  red: boolean
+  text: string
+}
+
+const trouble = {
+  active: [] as Trouble[],
+  /** Seconds each kind has held, or been gone, so one bad sample doesn't flash a warning. */
+  held: new Map<string, { on: number; off: number; last: Trouble }>(),
+  notified: new Map<string, number>(),
+  dismissed: "",
+}
+
+// MACPULSE_TROUBLE=gpu,swap,heat fakes trouble, to see the warning without causing it.
+const FAKE_TROUBLE = new Set((process.env.MACPULSE_TROUBLE ?? "").split(",").filter(Boolean))
+
+function generating() {
+  return [...models.values()].some((model) => statusOf(model)[0] === "generating")
+}
+
+function troubleNow() {
+  const found: Trouble[] = []
+  const cap = info.gpuCap
+  const gpuShare = FAKE_TROUBLE.has("gpu") ? 0.95 : cap ? state.gpu.allocated / cap : 0
+  if (gpuShare >= 0.9) {
+    found.push({
+      kind: "gpu",
+      red: gpuShare >= 0.97,
+      text: `GPU memory ${bytes(gpuShare * cap, 0)} / ${bytes(cap, 0)} (${(gpuShare * 100).toFixed(0)}%)`,
+    })
+  }
+  const swapping = FAKE_TROUBLE.has("swap") ? 38 * 1024 ** 2 : state.mem.swapping
+  if (swapping > 1024 ** 2) {
+    found.push({ kind: "swap", red: models.size > 0, text: `swapping ${bytes(swapping, 0)}/s` })
+  }
+  if (state.pressure >= 2) {
+    found.push({
+      kind: "pressure",
+      red: state.pressure >= 4,
+      text: `memory pressure ${state.pressure >= 4 ? "critical" : "high"}`,
+    })
+  }
+  const thermal = FAKE_TROUBLE.has("heat") ? 2 : state.thermal
+  if (thermal >= 1) {
+    found.push({
+      kind: "heat",
+      red: thermal >= 2,
+      text: thermal >= 2 ? "throttling hard for heat" : "chip throttling for heat",
+    })
+  }
+  const busy = generating()
+  if (busy && state.battery.mode === "Low Power") {
+    found.push({
+      kind: "low",
+      red: false,
+      text: "Low Power Mode on while generating (GPU about ⅓ slower)",
+    })
+  }
+  if (busy && state.battery.present && !state.battery.external && state.battery.percent < 0.15) {
+    found.push({
+      kind: "battery",
+      red: state.battery.percent < 0.07,
+      text: `battery ${(state.battery.percent * 100).toFixed(0)}% while generating`,
+    })
+  }
+  return found
+}
+
+function checkTrouble() {
+  const now = troubleNow()
+  for (const kind of new Set([...trouble.held.keys(), ...now.map((item) => item.kind)])) {
+    const found = now.find((item) => item.kind === kind)
+    const held = trouble.held.get(kind) ?? { on: 0, off: 0, last: found as Trouble }
+    if (found) {
+      held.on++
+      held.off = 0
+      held.last = found
+    } else {
+      held.off++
+    }
+    if (held.off >= 3) {
+      trouble.held.delete(kind)
+    } else {
+      trouble.held.set(kind, held)
+    }
+  }
+  const order = ["swap", "pressure", "gpu", "heat", "low", "battery"]
+  trouble.active = [...trouble.held.values()]
+    .filter((held) => held.on >= 2 || FAKE_TROUBLE.size > 0)
+    .map((held) => held.last)
+    .toSorted((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
+  if (!trouble.active.length) {
+    trouble.dismissed = ""
+  }
+  for (const item of trouble.active) {
+    notify(item)
+  }
+}
+
+function notify(item: Trouble) {
+  const at = Date.now()
+  if (
+    process.env.MACPULSE_NOTIFY === "0" ||
+    process.env.MACPULSE_SNAPSHOT ||
+    at - (trouble.notified.get(item.kind) ?? 0) < 15 * 60 * 1000
+  ) {
+    return
+  }
+  trouble.notified.set(item.kind, at)
+  const message =
+    `${item.text}${troubleAdvice([item]) ? ` · ${troubleAdvice([item])}` : ""}`.replace(
+      /["\\]/g,
+      "",
+    )
+  run("osascript", ["-e", `display notification "${message}" with title "macpulse"`]).catch(
+    () => {},
+  )
+}
+
+/** What would help: an idle model to unload, an app to quit, or what to change. */
+function troubleAdvice(items: Trouble[]) {
+  const kinds = new Set(items.map((item) => item.kind))
+  if (kinds.has("gpu") || kinds.has("swap") || kinds.has("pressure")) {
+    const at = Date.now()
+    const idle = [...models.values()]
+      .filter(
+        (model) =>
+          model.activeAt &&
+          at - model.activeAt > 5 * 60 * 1000 &&
+          statusOf(model)[0] !== "generating",
+      )
+      .toSorted((a, b) => (b.rss || b.size) - (a.rss || a.size))[0]
+    const app = state.procs.filter(quitWorthy).toSorted((a, b) => b.memory - a.memory)[0]
+    const steps = [
+      idle
+        ? `unload ${idle.name} (${bytes(idle.rss || idle.size, 0)}, idle ${compactDuration((at - idle.activeAt) / 1000)})`
+        : "",
+      app ? `quit ${app.name} (${bytes(app.memory, 0)})` : "",
+    ].filter(Boolean)
+    return steps.length ? `→ ${steps.join(" or ")}` : "→ use a smaller quant or a shorter context"
+  }
+  if (kinds.has("heat")) {
+    return "→ give it air, or switch to High Power Mode if this Mac has it"
+  }
+  if (kinds.has("low")) {
+    return "→ switch Energy Mode to Automatic in Battery settings"
+  }
+  if (kinds.has("battery")) {
+    return "→ plug in"
+  }
+  return ""
+}
+
+function troubleSignature() {
+  return trouble.active.map((item) => `${item.kind}${item.red ? "!" : ""}`).join(",")
+}
+
+function showTrouble() {
+  return trouble.active.length > 0 && trouble.dismissed !== troubleSignature()
+}
+
+function drawTrouble(frame: Frame, rect: Rect) {
+  const red = trouble.active.some((item) => item.red)
+  const color = red ? RED : AMBER
+  const bg = red ? "#3a1012" : "#3a2a06"
+  for (let row = 0; row < rect.rows; row++) {
+    text(frame, rect.x, rect.y + row, " ".repeat(rect.columns), { bg }, rect)
+  }
+  const pulse = 0.6 + 0.4 * Math.sin(frame.time / 250)
+  let x = text(
+    frame,
+    rect.x + 1,
+    rect.y,
+    "▲",
+    { fg: red ? rgb(1, 0.38 * pulse, 0.4 * pulse) : color, bg, bold: true },
+    rect,
+  )
+  text(
+    frame,
+    x + 1,
+    rect.y,
+    trouble.active.map((item) => item.text).join(" · "),
+    { fg: color, bg, bold: true },
+    rect,
+  )
+  const loaded = [...models.values()].filter((model) => model.size || model.rss)
+  const context = loaded.length ? ` · loaded: ${loaded.map((model) => model.name).join(", ")}` : ""
+  const hint = "x dismiss "
+  x = text(
+    frame,
+    rect.x + 3,
+    rect.y + 1,
+    truncate(`${troubleAdvice(trouble.active)}${context}`, rect.columns - hint.length - 5),
+    { fg: TEXT, bg },
+    rect,
+  )
+  text(frame, rect.x + rect.columns - hint.length, rect.y + 1, hint, { fg: MUTED, bg }, rect)
+}
+
+// Scheduled here, below what it reads, since every() runs its task straight away.
+every(1000, checkTrouble)
+
 function pad(value: number) {
   return String(value).padStart(2, "0")
 }
@@ -2964,6 +3418,7 @@ function drawFooter(frame: Frame, rect: Rect) {
     ["f", "next fact"],
     ["s", `sort apps: ${state.sortBy}`],
     ...(models.size > 1 ? [["m", "next model"] as [string, string]] : []),
+    ...(showTrouble() ? [["x", "dismiss warning"] as [string, string]] : []),
   ]
   let x = rect.x + 1
   for (const [key, action] of keys) {
@@ -2985,9 +3440,20 @@ function view(frame: Frame) {
     shown.cores[core] = (shown.cores[core] ?? 0) + (target - (shown.cores[core] ?? 0)) * glide
   }
 
-  const [header, top, middle, bottom, footer] = split(frame.rect, "rows", [1, -4, 8, -5, 1])
+  const warning = showTrouble()
+  const [header, banner, top, middle, bottom, footer] = split(frame.rect, "rows", [
+    1,
+    warning ? 2 : 0,
+    -4,
+    8,
+    -5,
+    1,
+  ])
   if (header) {
     drawHeader(frame, header)
+  }
+  if (banner && warning) {
+    drawTrouble(frame, banner)
   }
   if (top) {
     const [cpu, gpu] = split(top, "columns", [-1, -1])
@@ -3047,6 +3513,11 @@ const keys = (key: Key) => {
   }
   if (matchesShortcut(key, "f")) {
     factSkip = true
+    return true
+  }
+  if (matchesShortcut(key, "x") && showTrouble()) {
+    // Hidden until something new goes wrong, or it gets worse.
+    trouble.dismissed = troubleSignature()
     return true
   }
   return false
