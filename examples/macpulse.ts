@@ -1271,6 +1271,8 @@ const CODEX_SESSIONS = `${homedir()}/.codex/sessions`
 const sessions = new Map<string, CloudSession>()
 const readers = new Map<string, { offset: number; rest: string; messages: Map<string, number[]> }>()
 const codexLimit = { used: 0, window: 0, resets: 0, plan: "", seen: false }
+// Off for now: the cloud panel took half of the aura's column.
+const SHOW_CLOUD = false
 const cloudFlow: number[] = []
 let cloudOutput = -1
 let cloudSampledAt = 0
@@ -1742,7 +1744,9 @@ every(2000, sampleProcesses)
 watchFootprints()
 every(15000, sampleDisk)
 every(1000, sampleModels)
-every(2000, sampleCloud)
+if (SHOW_CLOUD) {
+  every(2000, sampleCloud)
+}
 
 // --- Facts, worked out from what's sampled.
 let factIndex = 0
@@ -3005,15 +3009,15 @@ function view(frame: Frame) {
     if (procs && modelArea && aura) {
       drawProcesses(frame, procs)
       drawModels(frame, modelArea)
-      // The cloud sessions take the top of the column; the aura gets what's left, if enough.
-      if (aura.rows >= 16) {
+      // The cloud panel is off for now, so the aura keeps the whole column.
+      if (SHOW_CLOUD && aura.rows >= 16) {
         const [cloud, rest] = split(aura, "rows", [-3, -2])
         if (cloud && rest) {
           drawCloud(frame, cloud)
           drawAura(frame, rest)
         }
       } else {
-        drawCloud(frame, aura)
+        drawAura(frame, aura)
       }
     }
   }
