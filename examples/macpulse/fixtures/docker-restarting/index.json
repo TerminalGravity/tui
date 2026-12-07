@@ -1,0 +1,24 @@
+{
+  "clock": "2026-05-02T09:30:00Z",
+  "utcOffset": 0,
+  "pid": 4242,
+  "host": {
+    "hostname": "lab-mac.local",
+    "home": "/Users/sample",
+    "chip": "Apple M3 Pro",
+    "memory": 38654705664,
+    "uptime": 86400,
+    "loadavg": [2.1, 1.8, 1.6],
+    "cores": [0.1, 0.08, 0.12, 0.3, 0.25, 0.2, 0.15, 0.1, 0.05, 0.04, 0.03, 0.02]
+  },
+  "run": {
+    "vm_stat": "run/vm_stat.txt",
+    "sysctl -n vm.swapusage": "run/swapusage.txt",
+    "sysctl -n kern.memorystatus_vm_pressure_level": "run/pressure.txt",
+    "ps -Ao pid=,ppid=,pcpu=,rss=,comm=": "run/ps-comm.txt",
+    "docker ps -a --format {{.Status}}": "run/docker-ps-status.txt"
+  },
+  "stream": {
+    "top -l 0 -s 3 -stats pid,mem,power": "stream/top.txt"
+  }
+}

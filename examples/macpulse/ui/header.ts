@@ -1,14 +1,33 @@
-import { type Frame, type Rect, rgb, text } from "../../../packages/tui/src/index.ts"
+import { type Color, type Frame, type Rect, rgb, text } from "../../../packages/tui/src/index.ts"
 import { localTime, now } from "../core/clock.ts"
 import { duration, pad } from "../core/format.ts"
 import { info } from "../core/state.ts"
-import { GREEN, MUTED, TEXT } from "../core/theme.ts"
+import { AMBER, BLUE, GREEN, MUTED, TEXT } from "../core/theme.ts"
+
+/**
+ * The build channel to show beside the name, from MACPULSE_CHANNEL: amber for preview, blue for
+ * dev, muted for any other name, and none for production or when the variable is unset.
+ */
+function channelBadge(value: string | undefined) {
+  const name = (value ?? "").trim().toLowerCase()
+  if (!/^[a-z0-9][a-z0-9._-]{0,15}$/.test(name) || name === "production" || name === "prod") {
+    return null
+  }
+  const color: Color =
+    name === "preview" ? AMBER : name === "dev" || name === "development" ? BLUE : MUTED
+  return { label: name, color }
+}
+
+const CHANNEL = channelBadge(process.env.MACPULSE_CHANNEL)
 
 function drawHeader(frame: Frame, rect: Rect) {
   const pulse = 0.5 + 0.5 * Math.sin(frame.time / 300)
   const dot = rgb(0.2 + pulse * 0.8, 0.3 + pulse * 0.3, 0.6 + pulse * 0.4)
   let x = text(frame, rect.x + 1, rect.y, "◉", { fg: dot }, rect)
   x = text(frame, x + 1, rect.y, "macpulse", { fg: TEXT, bold: true }, rect)
+  if (CHANNEL) {
+    x = text(frame, x + 1, rect.y, CHANNEL.label, { fg: CHANNEL.color }, rect)
+  }
   const parts = [
     info.host,
     info.model,
@@ -35,4 +54,4 @@ function drawHeader(frame: Frame, rect: Rect) {
   }
 }
 
-export { drawHeader }
+export { channelBadge, drawHeader }

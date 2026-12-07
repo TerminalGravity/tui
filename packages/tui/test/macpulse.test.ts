@@ -154,3 +154,141 @@ test("macpulse draws the demo fixture's screen, cell for cell", () => {
   assert.equal(result.stderr, "")
   assert.equal(result.stdout, readFileSync(join(demo, "screen.txt"), "utf8"))
 })
+
+// Display: the channel badge, the frame budget, the memory that adds up, Docker's containers in
+// trouble and host apps that wait for their model's row. The other fixtures run in a process of
+// their own, since a fixture is chosen when the modules load.
+const { fpsOf } = await import("../../../examples/macpulse/app.ts")
+const { bytes } = await import("../../../examples/macpulse/core/format.ts")
+const { AMBER, BLUE } = await import("../../../examples/macpulse/core/theme.ts")
+const { countTrouble } = await import("../../../examples/macpulse/sources/docker.ts")
+const { quiet } = await import("../../../examples/macpulse/sources/processes.ts")
+const { channelBadge } = await import("../../../examples/macpulse/ui/header.ts")
+
+function snapshot(fixture: string, env: Record<string, string> = {}) {
+  const result = spawnSync(process.execPath, [join(root, "examples/macpulse.ts")], {
+    env: {
+      PATH: process.env.PATH,
+      MACPULSE_SNAPSHOT: "1",
+      MACPULSE_FIXTURE: join(root, "examples/macpulse/fixtures", fixture),
+      COLUMNS: "200",
+      LINES: "56",
+      ...env,
+    },
+    encoding: "utf8",
+  })
+  return { lines: result.stdout.split("\n"), stderr: result.stderr }
+}
+
+function appsPanel(lines: string[]) {
+  return lines.map((line) => {
+    const end = line.slice(1).search(/[╮│╯]/)
+    return end < 0 ? line : line.slice(0, end + 2)
+  })
+}
+
+test("the channel badge sits beside the name, colored for preview and dev", () => {
+  assert.deepEqual(channelBadge("preview"), { label: "preview", color: AMBER })
+  assert.deepEqual(channelBadge(" Dev "), { label: "dev", color: BLUE })
+  assert.equal(channelBadge("production"), null)
+  assert.equal(channelBadge(undefined), null)
+  assert.equal(channelBadge(""), null)
+  assert.equal(channelBadge("not a channel; rm -rf"), null)
+  const { lines } = snapshot("demo", { MACPULSE_CHANNEL: "preview" })
+  assert.ok(lines[1]?.startsWith("  ' ◉ macpulse preview  studio-mac · "), lines[1])
+})
+
+test("without a channel, or in production, the header is as it was", () => {
+  const before = readFileSync(join(demo, "screen.txt"), "utf8").split("\n")[1]
+  assert.ok(before?.startsWith("  ' ◉ macpulse  studio-mac · "))
+  assert.equal(snapshot("demo", { MACPULSE_CHANNEL: "production" }).lines[1], before)
+})
+
+test("MACPULSE_FPS sets the frame rate, kept between 5 and 60", () => {
+  assert.equal(fpsOf(undefined), 30)
+  assert.equal(fpsOf(""), 30)
+  assert.equal(fpsOf("fast"), 30)
+  assert.equal(fpsOf("24"), 24)
+  assert.equal(fpsOf("12.6"), 13)
+  assert.equal(fpsOf("1"), 5)
+  assert.equal(fpsOf("0"), 5)
+  assert.equal(fpsOf("240"), 60)
+  assert.equal(fpsOf("Infinity"), 30)
+})
+
+test("the listed apps, the rest and the system line add up to used memory", () => {
+  const lines = appsPanel(screen())
+  // Sorted by memory, what isn't listed is the quiet apps.
+  const unlisted = state.procs.filter(quiet)
+  const unlistedMemory = unlisted.reduce((sum, app) => sum + app.memory, 0)
+  const listedMemory = state.procs
+    .filter((app) => !quiet(app))
+    .reduce((sum, app) => sum + app.memory, 0)
+  const more = lines.findIndex((line) =>
+    line.startsWith(`│+${unlisted.length} more · ${bytes(unlistedMemory)} `),
+  )
+  assert.ok(more > 0, "the more line counts what isn't listed")
+  const rest = state.mem.used - listedMemory - unlistedMemory
+  assert.ok(rest > 0, `rest ${rest}`)
+  assert.ok(lines[more + 1]?.startsWith(`│system & wired · ~${bytes(rest)} `), lines[more + 1])
+  // 44.0 GB used: 30 GB of apps and 14 GB the apps don't account for.
+  assert.equal(bytes(state.mem.used), "44.0 GB")
+  assert.equal(bytes(rest), "14.0 GB")
+})
+
+test("the system line takes no row from the apps when the list fills the panel", () => {
+  // At 40 rows the twelve apps leave one row spare, at 38 they fill the panel, and at 37 they
+  // don't fit.
+  for (const rows of [40, 38, 37]) {
+    const app = createTestApp({ fps: 30, view, keys, columns: 200, rows })
+    app.advance(100)
+    const lines = appsPanel(app.screen())
+    const more = lines.findIndex((line) => line.includes("│+"))
+    assert.ok(more > 0, "the more line is on screen")
+    const kernel = lines.findIndex((line) => line.includes("│  kernel_task "))
+    if (rows === 40) {
+      assert.equal(kernel, more - 1, "every app is listed")
+      assert.ok(lines[more + 1]?.startsWith("│system & wired · ~"))
+      continue
+    }
+    assert.equal(kernel === more - 1, rows === 38, "the line never pushes an app out")
+    assert.ok(lines[more + 1]?.startsWith("╰"), "the more line is the last in the panel")
+    assert.ok(!lines.some((line) => line.includes("system & wired")))
+  }
+})
+
+test("restarting and recently failed containers show on the Docker VM's row", () => {
+  assert.deepEqual(
+    countTrouble(
+      readFileSync(
+        join(root, "examples/macpulse/fixtures/docker-restarting/run/docker-ps-status.txt"),
+        "utf8",
+      ),
+    ),
+    { restarting: 2, exited: 1 },
+  )
+  const { lines, stderr } = snapshot("docker-restarting")
+  assert.equal(stderr, "")
+  assert.ok(lines.some((line) => line.includes("│  Docker VM · 2 restarting, 1 exited ")))
+})
+
+test("without Docker running, nothing asks Docker anything", () => {
+  const { lines, stderr } = snapshot("no-docker", { MACPULSE_FIXTURE_MISSES: "1" })
+  assert.ok(!/docker/i.test(stderr), stderr)
+  assert.ok(!lines.some((line) => line.includes("Docker")))
+  assert.ok(lines.some((line) => line.includes("│  Tern Notes ")))
+})
+
+test("a host app isn't indented until its model's row is listed above it", () => {
+  const sampled = state.procs
+  // The first samples: the model is known, but its process is still counted under its app.
+  state.procs = sampled.filter((app) => !app.model)
+  try {
+    const lines = appsPanel(screen())
+    assert.ok(!lines.some((line) => line.includes("└")), "no host is indented")
+    assert.ok(lines.some((line) => line.includes("│  Unsloth Studio ")))
+    assert.ok(lines.some((line) => line.includes("│  Ollama ×2 ")))
+  } finally {
+    state.procs = sampled
+  }
+})

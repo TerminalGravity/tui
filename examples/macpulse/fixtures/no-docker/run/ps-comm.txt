@@ -1,0 +1,7 @@
+    0     0   4.0     20480 kernel_task
+    1     0   0.2     14000 /sbin/launchd
+  401     1   3.5    420000 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 3300     1   1.5    350000 /Applications/Tern Notes.app/Contents/MacOS/Tern Notes
+ 4000     1   1.0    190000 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+ 4100  4000   0.0      6000 -zsh
+ 4242  4100   5.0    120000 node
