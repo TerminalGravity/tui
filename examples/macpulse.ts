@@ -46,13 +46,460 @@ const MUTED = "#8a8a8a"
 const FAINT = "#4a4a4a"
 const TEXT = "#ededed"
 
+// --- The outside world, in one place: commands, HTTP, streams, files, the clock and the host.
+// MACPULSE_FIXTURE=<dir> replays all of it from a fixture, with the clock stepped by the scheduler
+// instead of the wall; MACPULSE_RECORD=<dir> also writes what was really seen there, to make a
+// fixture from.
+const FIXTURE = process.env.MACPULSE_FIXTURE ?? ""
+const RECORD = FIXTURE ? "" : (process.env.MACPULSE_RECORD ?? "")
+
+interface FixtureReply {
+  status?: number
+  body?: string | string[]
+  /** The authorization header the server wants; anything else gets a 401. */
+  auth?: string
+}
+
+interface FixtureHost {
+  hostname?: string
+  home?: string
+  chip?: string
+  memory?: number
+  uptime?: number
+  loadavg?: number[]
+  /** Each core's busy share, 0 to 1: its times grow by that much every sample. */
+  cores?: number[]
+}
+
+/** A fixture's index.json: what each command, URL, stream and file answers, by key. */
+interface FixtureFile {
+  clock?: string
+  /** Minutes east of UTC, for the local times on screen. */
+  utcOffset?: number
+  pid?: number
+  host?: FixtureHost
+  run?: Record<string, string | string[]>
+  http?: Record<string, FixtureReply>
+  stream?: Record<string, string>
+  files?: Record<string, string>
+}
+
+function readFixture(dir: string) {
+  let parsed: FixtureFile = {}
+  try {
+    parsed = dir ? (JSON.parse(readFileSync(`${dir}/index.json`, "utf8")) as FixtureFile) : {}
+  } catch {
+    parsed = {}
+  }
+  return {
+    clock: parsed.clock,
+    utcOffset: parsed.utcOffset,
+    pid: parsed.pid,
+    host: parsed.host,
+    run: parsed.run ?? {},
+    http: parsed.http ?? {},
+    stream: parsed.stream ?? {},
+    files: parsed.files ?? {},
+  }
+}
+
+const fixture = readFixture(FIXTURE || RECORD)
+const replayed = new Map<string, number>()
+// A recording carries on from the files it already has.
+const recorded = {
+  count: RECORD
+    ? ["out", "http", "stream", "files"].reduce((sum, folder) => {
+        try {
+          return sum + readdirSync(`${RECORD}/${folder}`).length
+        } catch {
+          return sum
+        }
+      }, 0)
+    : 0,
+}
+
+/**
+ * A command and its arguments as one readable key. An argument that is a script, with lines of
+ * its own or very long, is cut short and told apart by a hash of the whole.
+ */
+function commandKey(command: string, args: string[]) {
+  return [command, ...args]
+    .map((arg) => {
+      if (!arg.includes("\n") && arg.length <= 120) {
+        return arg
+      }
+      let hash = 0x811c9dc5
+      for (let at = 0; at < arg.length; at++) {
+        hash = Math.imul(hash ^ arg.charCodeAt(at), 0x01000193)
+      }
+      const head = arg.replace(/\s+/g, " ").trim().slice(0, 32)
+      return `${head}…${(hash >>> 0).toString(16).padStart(8, "0")}`
+    })
+    .join(" ")
+}
+
+// MACPULSE_FIXTURE_MISSES=1 names, once each, what a fixture was asked for and has no answer to.
+const missed = new Set<string>()
+function miss(key: string) {
+  if (process.env.MACPULSE_FIXTURE_MISSES && !missed.has(key)) {
+    missed.add(key)
+    console.error(`fixture has no answer for: ${key}`)
+  }
+}
+
+function fixtureText(file: string) {
+  try {
+    return readFileSync(`${FIXTURE}/${file}`, "utf8")
+  } catch {
+    return ""
+  }
+}
+
+// A list of files answers in turn, the last one from then on.
+function nextFile(key: string, files: string | string[] | undefined) {
+  if (files === undefined) {
+    return ""
+  }
+  if (typeof files === "string") {
+    return files
+  }
+  const at = replayed.get(key) ?? 0
+  replayed.set(key, at + 1)
+  return files[Math.min(at, files.length - 1)] ?? ""
+}
+
+function saveFixture() {
+  try {
+    writeFileSync(`${RECORD}/index.json`, `${JSON.stringify(fixture, null, 2)}\n`)
+  } catch {
+    // Recording is best effort: the app runs on regardless.
+  }
+}
+
+function recordFile(folder: string, content: string) {
+  recorded.count++
+  const file = `${folder}/${recorded.count}.txt`
+  try {
+    mkdirSync(`${RECORD}/${folder}`, { recursive: true })
+    writeFileSync(`${RECORD}/${file}`, content)
+  } catch {
+    return ""
+  }
+  return file
+}
+
+// Up to eight answers a key, enough for a fixture to show change over a few samples.
+function recordAnswer(list: Record<string, string | string[]>, key: string, content: string) {
+  const before = list[key]
+  const files = before === undefined ? [] : typeof before === "string" ? [before] : before
+  if (files.length >= 8) {
+    return
+  }
+  const file = recordFile("out", content)
+  if (file) {
+    list[key] = [...files, file]
+    saveFixture()
+  }
+}
+
+/** What a command printed, or "" when it failed. */
 function run(command: string, args: string[]) {
+  const key = commandKey(command, args)
+  if (FIXTURE) {
+    const file = nextFile(key, fixture.run[key])
+    if (!file) {
+      miss(key)
+    }
+    return Promise.resolve(file ? fixtureText(file) : "")
+  }
   return new Promise<string>((resolve) => {
     execFile(command, args, { maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+      const out = error ? "" : String(stdout)
+      if (RECORD) {
+        recordAnswer(fixture.run, key, out)
+      }
+      resolve(out)
+    })
+  })
+}
+
+/** Like run, for a command that prints a secret: it is never recorded. */
+function runSecret(command: string, args: string[]) {
+  if (FIXTURE || !RECORD) {
+    return run(command, args)
+  }
+  return new Promise<string>((resolve) => {
+    execFile(command, args, (error, stdout) => {
       resolve(error ? "" : String(stdout))
     })
   })
 }
+
+/**
+ * An HTTP request with a timeout: the status, 0 when it never answered, and the body when it
+ * succeeded. Keys go in `headers`, never in a URL or a process's arguments.
+ */
+async function request(
+  url: string,
+  options: { method?: string; headers?: Record<string, string>; body?: string; timeout?: number },
+) {
+  const method = options.method ?? "GET"
+  const key = `${method} ${url}`
+  if (FIXTURE) {
+    const reply = fixture.http[key]
+    if (!reply) {
+      miss(key)
+      return { status: 0, body: "" }
+    }
+    if (reply.auth !== undefined && options.headers?.authorization !== reply.auth) {
+      return { status: 401, body: "" }
+    }
+    const status = reply.status ?? 200
+    const file = nextFile(key, reply.body)
+    return { status, body: status >= 200 && status < 300 && file ? fixtureText(file) : "" }
+  }
+  let status = 0
+  let body = ""
+  try {
+    const response = await fetch(url, {
+      method,
+      headers: options.headers ?? {},
+      body: options.body,
+      signal: AbortSignal.timeout(options.timeout ?? 1000),
+    })
+    status = response.status
+    body = response.ok ? await response.text() : ""
+  } catch {
+    status = 0
+  }
+  if (RECORD) {
+    const before = fixture.http[key]
+    const files = typeof before?.body === "string" ? [before.body] : (before?.body ?? [])
+    if (files.length < 8) {
+      const file = recordFile("http", body)
+      fixture.http[key] = { status, body: [...files, file] }
+      saveFixture()
+    }
+  }
+  return { status, body }
+}
+
+/**
+ * A command left running, its output read as it prints. In a fixture it prints its whole file
+ * once and never ends.
+ */
+function stream(
+  command: string,
+  args: string[],
+  on: { data: (chunk: string) => void; error?: () => void; exit?: (code: number | null) => void },
+) {
+  const key = commandKey(command, args)
+  if (FIXTURE) {
+    const file = fixture.stream[key]
+    if (file) {
+      const content = fixtureText(file)
+      void Promise.resolve().then(() => {
+        on.data(content)
+      })
+    } else {
+      miss(key)
+    }
+    return
+  }
+  const child = spawn(command, args, { stdio: ["ignore", "pipe", "ignore"] })
+  let file = ""
+  let kept = 0
+  child.stdout?.on("data", (chunk) => {
+    const content = String(chunk)
+    if (RECORD && kept < 256 * 1024) {
+      kept += content.length
+      file ||= recordFile("stream", "")
+      try {
+        writeFileSync(`${RECORD}/${file}`, content, { flag: "a" })
+      } catch {
+        kept = Infinity
+      }
+      fixture.stream[key] = file
+      saveFixture()
+    }
+    on.data(content)
+  })
+  child.on("error", () => {
+    on.error?.()
+  })
+  child.on("exit", (code) => {
+    on.exit?.(code)
+  })
+  process.on("exit", () => {
+    child.kill()
+  })
+}
+
+/** Where a file is read from: itself, or its stand-in in a fixture ("" when it has none). */
+function filePath(path: string) {
+  if (!FIXTURE) {
+    return path
+  }
+  const file = fixture.files[path]
+  return file ? `${FIXTURE}/${file}` : ""
+}
+
+/** A file's text; it throws when the file can't be read. */
+function readText(path: string) {
+  const content = readFileSync(filePath(path), "utf8")
+  if (RECORD && !fixture.files[path]) {
+    const file = recordFile("files", content)
+    if (file) {
+      fixture.files[path] = file
+      saveFixture()
+    }
+  }
+  return content
+}
+
+/** Like readText, for a file that holds a key: it is never recorded. */
+function readSecret(path: string) {
+  return readFileSync(filePath(path), "utf8")
+}
+
+/** Writes a file whole, through a temporary one; a fixture writes nothing. */
+function writeText(path: string, content: string) {
+  if (FIXTURE) {
+    return
+  }
+  mkdirSync(path.replace(/\/[^/]+$/, ""), { recursive: true })
+  writeFileSync(`${path}.tmp`, content)
+  renameSync(`${path}.tmp`, path)
+}
+
+/** The names in a folder; a fixture's folders hold the files it lists under them. */
+function listFolder(dir: string) {
+  if (FIXTURE) {
+    const names = new Set<string>()
+    for (const path of Object.keys(fixture.files)) {
+      if (path.startsWith(`${dir}/`)) {
+        names.add(path.slice(dir.length + 1).split("/")[0] ?? "")
+      }
+    }
+    return [...names].filter(Boolean)
+  }
+  return readdirSync(dir)
+}
+
+// --- The clock: the wall's, or in a fixture one that starts at the fixture's time and moves only
+// as the scheduler steps it.
+const fixtureClock = {
+  at: FIXTURE ? Date.parse(fixture.clock ?? "") || Date.UTC(2026, 2, 14, 15) : 0,
+  offset: fixture.utcOffset ?? 0,
+}
+
+function now() {
+  return FIXTURE ? fixtureClock.at : Date.now()
+}
+
+/** A moment in local time, as the screen shows it. */
+function localTime(ms: number) {
+  if (FIXTURE) {
+    const date = new Date(ms + fixtureClock.offset * 60000)
+    return {
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth(),
+      day: date.getUTCDate(),
+      hours: date.getUTCHours(),
+      minutes: date.getUTCMinutes(),
+      seconds: date.getUTCSeconds(),
+    }
+  }
+  const date = new Date(ms)
+  return {
+    year: date.getFullYear(),
+    month: date.getMonth(),
+    day: date.getDate(),
+    hours: date.getHours(),
+    minutes: date.getMinutes(),
+    seconds: date.getSeconds(),
+  }
+}
+
+/** The start of a local day. */
+function dayStart(year: number, month: number, day: number) {
+  return FIXTURE
+    ? Date.UTC(year, month, day) - fixtureClock.offset * 60000
+    : new Date(year, month, day).getTime()
+}
+
+// --- The host: what Node's os module says, or the fixture's made-up Mac.
+const fixtureHost = fixture.host ?? {}
+const cpuSamples = { count: 0, last: [] as number[][] }
+
+function machine() {
+  if (FIXTURE) {
+    return {
+      hostname: fixtureHost.hostname ?? "mac",
+      home: fixtureHost.home ?? "/Users/demo",
+      chip: fixtureHost.chip ?? "Unknown chip",
+      memory: fixtureHost.memory ?? 16 * 1024 ** 3,
+      uptime: fixtureHost.uptime ?? 3600,
+    }
+  }
+  return {
+    hostname: hostname(),
+    home: homedir(),
+    chip: cpus()[0]?.model ?? "Unknown chip",
+    memory: totalmem(),
+    uptime: osUptime(),
+  }
+}
+
+/** The 1, 5 and 15 minute load averages. */
+function loadAverage() {
+  return FIXTURE ? (fixtureHost.loadavg ?? [0, 0, 0]) : loadavg()
+}
+
+/** Each core's running times, in milliseconds. */
+function cpuTimes() {
+  if (FIXTURE) {
+    cpuSamples.count++
+    const step = cpuSamples.count * 1000
+    return (fixtureHost.cores ?? []).map((busy) => ({
+      user: busy * step,
+      nice: 0,
+      sys: 0,
+      idle: (1 - busy) * step,
+      irq: 0,
+    }))
+  }
+  const times = cpus().map((cpu) => cpu.times)
+  if (RECORD) {
+    const busy = times.map((time, at) => {
+      const before = cpuSamples.last[at] ?? [0, 0]
+      const work = time.user + time.nice + time.sys + time.irq - (before[0] ?? 0)
+      const total = work + time.idle - (before[1] ?? 0)
+      return total > 0 ? Math.round((work / total) * 100) / 100 : 0
+    })
+    cpuSamples.last = times.map((time) => [time.user + time.nice + time.sys + time.irq, time.idle])
+    if (cpuSamples.count++ > 0) {
+      const mine = machine()
+      fixture.host = {
+        hostname: mine.hostname,
+        home: mine.home,
+        chip: mine.chip,
+        memory: mine.memory,
+        uptime: Math.round(mine.uptime),
+        loadavg: loadavg(),
+        cores: busy,
+      }
+      fixture.clock ??= new Date().toISOString()
+      fixture.utcOffset = -new Date().getTimezoneOffset()
+      fixture.pid = process.pid
+      saveFixture()
+    }
+  }
+  return times
+}
+
+/** This process's id: the fixture's, in a fixture. */
+const SELF = FIXTURE ? (fixture.pid ?? 1) : process.pid
 
 function pushHistory(list: number[], value: number) {
   list.push(value)
@@ -112,19 +559,20 @@ function heat(share: number) {
 }
 
 // --- What we know about the machine, read once.
+const mac = machine()
 const info = {
-  chip: cpus()[0]?.model ?? "Unknown chip",
+  chip: mac.chip,
   model: "Mac",
   macos: "",
   build: "",
-  host: hostname().replace(/\.local$/, ""),
+  host: mac.hostname.replace(/\.local$/, ""),
   gpuCores: 0,
   display: "",
   pixels: 0,
   perf0: { name: "P", count: 0 },
   perf1: { name: "E", count: 0 },
-  memory: totalmem(),
-  boot: Date.now() / 1000 - osUptime(),
+  memory: mac.memory,
+  boot: now() / 1000 - mac.uptime,
   /** How much memory the GPU may wire, and whether that's macOS's default or a set limit. */
   gpuCap: 0,
   gpuCapSet: false,
@@ -132,7 +580,7 @@ const info = {
 
 // --- What changes, sampled in the background.
 const state = {
-  cores: cpus().map(() => 0),
+  cores: cpuTimes().map(() => 0),
   cpu: 0,
   cpuHistory: [] as number[],
   gpu: { device: 0, renderer: 0, tiler: 0, memory: 0, allocated: 0 },
@@ -169,7 +617,7 @@ const state = {
   disk: { used: 0, total: 0, free: 0 },
   procs: [] as AppUsage[],
   processCount: 0,
-  load: loadavg(),
+  load: loadAverage(),
   paused: false,
   sortBy: "memory" as "memory" | "gpu" | "cpu",
 }
@@ -177,12 +625,12 @@ const state = {
 // Shown values glide toward the sampled ones.
 const shown = { cpu: 0, gpu: 0, renderer: 0, tiler: 0, cores: state.cores.map(() => 0) }
 
-let previousTimes = cpus().map((cpu) => cpu.times)
+let previousTimes = cpuTimes()
 function sampleCpu() {
-  const now = cpus().map((cpu) => cpu.times)
+  const sample = cpuTimes()
   let busyAll = 0
   let totalAll = 0
-  now.forEach((times, index) => {
+  sample.forEach((times, index) => {
     const before = previousTimes[index] ?? times
     const busy =
       times.user -
@@ -195,10 +643,10 @@ function sampleCpu() {
     busyAll += busy
     totalAll += total
   })
-  previousTimes = now
+  previousTimes = sample
   state.cpu = totalAll > 0 ? busyAll / totalAll : 0
   pushHistory(state.cpuHistory, state.cpu * 100)
-  state.load = loadavg()
+  state.load = loadAverage()
 }
 
 async function sampleGpu() {
@@ -248,7 +696,7 @@ async function sampleMemory() {
   // What's being written out to swap right now, not what was swapped long ago: the moment a
   // model starts paging, generation slows down.
   const out = pages("Pageouts") + pages("Swapouts")
-  const at = Date.now()
+  const at = now()
   if (lastPaging.at) {
     state.mem.swapping =
       Math.max(0, out - lastPaging.out) / Math.max(0.001, (at - lastPaging.at) / 1000)
@@ -272,7 +720,7 @@ async function sampleNetwork() {
     rx += Number(cols[cols.length - 5]) || 0
     tx += Number(cols[cols.length - 2]) || 0
   }
-  const at = Date.now()
+  const at = now()
   if (lastNet) {
     const seconds = Math.max(0.001, (at - lastNet.at) / 1000)
     state.net.rx = Math.max(0, (rx - lastNet.rx) / seconds)
@@ -390,25 +838,21 @@ function readFootprints(sample: string) {
 }
 
 function watchFootprints() {
-  const child = spawn("top", ["-l", "0", "-s", "3", "-stats", "pid,mem,power"], {
-    stdio: ["ignore", "pipe", "ignore"],
-  })
   let buffer = ""
-  child.stdout?.on("data", (chunk) => {
-    buffer += String(chunk)
-    // Each sample starts with its "Processes:" line, so a sample is whole once the next begins.
-    const samples = buffer.split(/^(?=Processes:)/m)
-    if (samples.length < 2) {
-      return
-    }
-    readFootprints(samples[samples.length - 2] ?? "")
-    buffer = samples[samples.length - 1] ?? ""
-  })
-  child.on("exit", () => {
-    setTimeout(watchFootprints, 5000).unref()
-  })
-  process.on("exit", () => {
-    child.kill()
+  stream("top", ["-l", "0", "-s", "3", "-stats", "pid,mem,power"], {
+    data: (chunk) => {
+      buffer += chunk
+      // Each sample starts with its "Processes:" line, so a sample is whole once the next begins.
+      const samples = buffer.split(/^(?=Processes:)/m)
+      if (samples.length < 2) {
+        return
+      }
+      readFootprints(samples[samples.length - 2] ?? "")
+      buffer = samples[samples.length - 1] ?? ""
+    },
+    exit: () => {
+      setTimeout(watchFootprints, 5000).unref()
+    },
   })
 }
 
@@ -514,28 +958,26 @@ function readSensors(line: string) {
 }
 
 function watchSensors() {
-  const child = spawn("swift", ["-e", SENSORS], { stdio: ["ignore", "pipe", "ignore"] })
   let buffer = ""
-  child.stdout?.on("data", (chunk) => {
-    buffer += String(chunk)
-    const lines = buffer.split("\n")
-    buffer = lines.pop() ?? ""
-    const last = lines[lines.length - 1]
-    if (last !== undefined) {
-      readSensors(last)
-    }
-  })
-  // Without Swift (no Command Line Tools) the panel says so instead of retrying forever.
-  child.on("error", () => {
-    state.sensorsRead = true
-  })
-  child.on("exit", (code) => {
-    if (code !== null) {
-      setTimeout(watchSensors, 10000).unref()
-    }
-  })
-  process.on("exit", () => {
-    child.kill()
+  stream("swift", ["-e", SENSORS], {
+    data: (chunk) => {
+      buffer += chunk
+      const lines = buffer.split("\n")
+      buffer = lines.pop() ?? ""
+      const last = lines[lines.length - 1]
+      if (last !== undefined) {
+        readSensors(last)
+      }
+    },
+    // Without Swift (no Command Line Tools) the panel says so instead of retrying forever.
+    error: () => {
+      state.sensorsRead = true
+    },
+    exit: (code) => {
+      if (code !== null) {
+        setTimeout(watchSensors, 10000).unref()
+      }
+    },
   })
 }
 
@@ -555,8 +997,8 @@ async function sampleGpuClients() {
     }
     totals.set(pid, (totals.get(pid) ?? 0) + sum)
   }
-  const now = Date.now()
-  const elapsed = (now - gpuSampledAt) * 1e6
+  const at = now()
+  const elapsed = (at - gpuSampledAt) * 1e6
   gpuShares.clear()
   if (gpuSampledAt) {
     for (const [owner, total] of totals) {
@@ -570,7 +1012,7 @@ async function sampleGpuClients() {
   for (const [owner, total] of totals) {
     gpuTimes.set(owner, total)
   }
-  gpuSampledAt = now
+  gpuSampledAt = at
 }
 
 // The tools macpulse runs to sample: they'd only ever show up as macpulse itself.
@@ -688,7 +1130,7 @@ async function sampleProcesses() {
   }
 
   function groupOf(pid: number, row: { ppid: number; path: string }) {
-    if (pid === process.pid || row.ppid === process.pid) {
+    if (pid === SELF || row.ppid === SELF) {
       return { name: "macpulse", model: "" }
     }
     const held = owners.get(pid)
@@ -795,7 +1237,7 @@ const jobs = new Map<string, Job>()
 
 // Each container's progress is the last "done/total" its log printed, like a batch's "175/786".
 async function sampleContainers() {
-  containers.at = Date.now()
+  containers.at = now()
   containers.byPort.clear()
   const ids = (await run("docker", ["ps", "-q"])).split("\n").filter(Boolean)
   if (!ids.length) {
@@ -888,7 +1330,7 @@ function jobLeft(job: Job) {
 
 /** Seconds since a job last reported, when that's well past its usual wait. */
 function jobStalled(job: Job) {
-  const silent = (Date.now() - job.at) / 1000
+  const silent = (now() - job.at) / 1000
   return job.gap && job.at && silent > Math.max(180, job.gap * 3) ? silent : 0
 }
 
@@ -928,7 +1370,7 @@ async function sampleClients() {
     }
   }
   const callers = (port: number, except: number) =>
-    links.filter((link) => link.port === port && link.pid !== except && link.pid !== process.pid)
+    links.filter((link) => link.port === port && link.pid !== except && link.pid !== SELF)
   let docker = false
   for (const [port, held] of ports) {
     const server = held[0]?.pid ?? 0
@@ -961,7 +1403,7 @@ async function sampleClients() {
       model.clients = counts
     }
   }
-  if (docker && Date.now() - containers.at > 5000) {
+  if (docker && now() - containers.at > 5000) {
     void sampleContainers()
   }
 }
@@ -1050,8 +1492,8 @@ interface LocalModel {
   seen: boolean
 }
 
-const OLLAMA = `http://${(process.env.OLLAMA_HOST ?? "127.0.0.1:11434").replace(/^https?:\/\//, "")}`
-const LMS = `${homedir()}/.lmstudio/bin/lms`
+const OLLAMA = `http://${((FIXTURE ? "" : process.env.OLLAMA_HOST) || "127.0.0.1:11434").replace(/^https?:\/\//, "")}`
+const LMS = `${mac.home}/.lmstudio/bin/lms`
 const models = new Map<string, LocalModel>()
 const llamaKeys = new Map<string, string>()
 const installed = new Map<string, number>()
@@ -1198,7 +1640,7 @@ async function openLlama(id: string, pid: number, args: string[]) {
   const keyFile = flagOf(args, "--api-key-file")
   if (keyFile) {
     try {
-      llamaKeys.set(id, readFileSync(keyFile, "utf8").trim())
+      llamaKeys.set(id, readSecret(keyFile).trim())
     } catch {
       llamaKeys.delete(id)
     }
@@ -1233,17 +1675,11 @@ async function openLlama(id: string, pid: number, args: string[]) {
 }
 
 // Asked with fetch, so a key never sits in a process's arguments for `ps` to show.
-async function llamaGet(model: LocalModel, path: string) {
+function llamaGet(model: LocalModel, path: string) {
   const key = llamaKeys.get(model.id)
-  try {
-    const response = await fetch(`${model.endpoint}${path}`, {
-      headers: key ? { authorization: `Bearer ${key}` } : {},
-      signal: AbortSignal.timeout(1000),
-    })
-    return { status: response.status, body: response.ok ? await response.text() : "" }
-  } catch {
-    return { status: 0, body: "" }
-  }
+  return request(`${model.endpoint}${path}`, {
+    headers: key ? { authorization: `Bearer ${key}` } : {},
+  })
 }
 
 async function pollLlama(model: LocalModel) {
@@ -1287,7 +1723,7 @@ async function pollLlama(model: LocalModel) {
     : model.slots
   model.reachable =
     model.locked || model.metrics.size > 0 || Array.isArray(parsed) || model.slots.length > 0
-  const at = Date.now()
+  const at = now()
   const seconds = model.last ? Math.max(0.001, (at - model.last.at) / 1000) : 0
   const predicted = model.metrics.get("tokens_predicted_total") ?? 0
   const prompt = model.metrics.get("prompt_tokens_total") ?? 0
@@ -1364,13 +1800,13 @@ interface Run {
   heat: number
 }
 
-const SPEED_FILE = `${homedir()}/.config/macpulse/speeds.json`
+const SPEED_FILE = `${mac.home}/.config/macpulse/speeds.json`
 const speeds = loadSpeeds()
 let speedsDirty = false
 
 function loadSpeeds(): Record<string, Run[]> {
   try {
-    const parsed = JSON.parse(readFileSync(SPEED_FILE, "utf8")) as Record<string, Run[]>
+    const parsed = JSON.parse(readText(SPEED_FILE)) as Record<string, Run[]>
     return parsed && typeof parsed === "object" ? parsed : {}
   } catch {
     return {}
@@ -1383,9 +1819,7 @@ function saveSpeeds() {
   }
   speedsDirty = false
   try {
-    mkdirSync(SPEED_FILE.replace(/\/[^/]+$/, ""), { recursive: true })
-    writeFileSync(`${SPEED_FILE}.tmp`, JSON.stringify(speeds))
-    renameSync(`${SPEED_FILE}.tmp`, SPEED_FILE)
+    writeText(SPEED_FILE, JSON.stringify(speeds))
   } catch {
     // A read-only home only costs the history.
   }
@@ -1435,8 +1869,8 @@ function speedStats(model: LocalModel) {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 function monthDay(ms: number) {
-  const date = new Date(ms)
-  return `${MONTHS[date.getMonth()]} ${date.getDate()}`
+  const date = localTime(ms)
+  return `${MONTHS[date.month]} ${date.day}`
 }
 
 /** What's slowing a model down right now, from what macpulse already watches. */
@@ -1530,7 +1964,7 @@ async function sampleOllama() {
       `${bytes(loaded.size)} in memory`,
       gpu >= 0.995 ? "100% GPU" : `${(gpu * 100).toFixed(0)}% GPU`,
     ]
-    const left = loaded.expires_at ? (Date.parse(loaded.expires_at) - Date.now()) / 1000 : 0
+    const left = loaded.expires_at ? (Date.parse(loaded.expires_at) - now()) / 1000 : 0
     notes.push(
       left > 365 * 86400
         ? "stays loaded"
@@ -1591,7 +2025,7 @@ async function sampleLmStudio() {
 // oMLX: its server renames itself `omlx-server`, so its arguments name no model. It says what it has
 // loaded at /v1/models/status, on the host and port in its settings, to whoever has its API key.
 const omlx = { pid: 0, uptime: 0, cpu: 0, rss: 0 }
-const OMLX_SETTINGS = `${homedir()}/.omlx/settings.json`
+const OMLX_SETTINGS = `${mac.home}/.omlx/settings.json`
 // The key lives in the login keychain; oMLX's own settings hold it too. Read once, again on a 401.
 const OMLX_KEYCHAIN = { service: "Hermes oMLX API Key", account: "jack" }
 let omlxKey: string | undefined
@@ -1614,7 +2048,7 @@ interface OmlxSettings {
 
 function omlxSettings() {
   try {
-    return json<OmlxSettings>(readFileSync(OMLX_SETTINGS, "utf8")) ?? undefined
+    return json<OmlxSettings>(readSecret(OMLX_SETTINGS)) ?? undefined
   } catch {
     return undefined
   }
@@ -1628,7 +2062,7 @@ function omlxEndpoint(settings: OmlxSettings | undefined) {
 
 async function omlxApiKey(settings: OmlxSettings | undefined) {
   if (omlxKey === undefined) {
-    const stored = await run("security", [
+    const stored = await runSecret("security", [
       "find-generic-password",
       "-s",
       OMLX_KEYCHAIN.service,
@@ -1643,18 +2077,11 @@ async function omlxApiKey(settings: OmlxSettings | undefined) {
 
 // Asked with fetch, not curl, so the key never sits in a process's arguments for `ps` to show.
 async function omlxGet(url: string, key: string) {
-  try {
-    const response = await fetch(url, {
-      headers: key ? { authorization: `Bearer ${key}` } : {},
-      signal: AbortSignal.timeout(1000),
-    })
-    if (response.status === 401 || response.status === 403) {
-      omlxKey = undefined
-    }
-    return response.ok ? await response.text() : ""
-  } catch {
-    return ""
+  const reply = await request(url, { headers: key ? { authorization: `Bearer ${key}` } : {} })
+  if (reply.status === 401 || reply.status === 403) {
+    omlxKey = undefined
   }
+  return reply.body
 }
 
 async function sampleOmlx() {
@@ -1708,7 +2135,7 @@ async function sampleOmlx() {
     model.kind = loaded.engine_type === "embedding" ? "embeddings" : ""
     model.status = loaded.is_loading ? "loading" : model.cpu > 15 ? "busy" : "idle"
     if (model.status === "busy") {
-      model.activeAt = Date.now()
+      model.activeAt = now()
     }
     model.notes = [
       loaded.config_model_type ? `arch ${loaded.config_model_type}` : "",
@@ -1735,7 +2162,7 @@ async function sampleInstalled() {
 // Unsloth Studio: its health says whether it's serving, without a login. Fine-tuning runs leave a
 // Hugging Face trainer_state.json in each checkpoint, read straight off disk.
 const unsloth = { port: 0, host: "127.0.0.1", seen: false, inference: false }
-const UNSLOTH_OUTPUTS = `${homedir()}/.unsloth/studio/outputs`
+const UNSLOTH_OUTPUTS = `${mac.home}/.unsloth/studio/outputs`
 
 async function sampleUnsloth() {
   const [health, states] = await Promise.all([
@@ -1968,8 +2395,8 @@ function priceOf(model: string) {
   return PRICES.find(([pattern]) => pattern.test(model))?.[1]
 }
 
-const CLAUDE_PROJECTS = `${homedir()}/.claude/projects`
-const CODEX_SESSIONS = `${homedir()}/.codex/sessions`
+const CLAUDE_PROJECTS = `${mac.home}/.claude/projects`
+const CODEX_SESSIONS = `${mac.home}/.codex/sessions`
 const sessions = new Map<string, CloudSession>()
 const readers = new Map<string, { offset: number; rest: string; messages: Map<string, number[]> }>()
 const codexLimit = { used: 0, window: 0, resets: 0, plan: "", seen: false }
@@ -1980,8 +2407,8 @@ let cloudOutput = -1
 let cloudSampledAt = 0
 
 function midnight() {
-  const now = new Date()
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const today = localTime(now())
+  return dayStart(today.year, today.month, today.day)
 }
 
 /** The lines added to a file since the last read; the first read takes at most its last 24 MB. */
@@ -1994,7 +2421,7 @@ function newLines(path: string) {
   readers.set(path, reader)
   let size = 0
   try {
-    size = statSync(path).size
+    size = statSync(filePath(path)).size
   } catch {
     return []
   }
@@ -2007,7 +2434,7 @@ function newLines(path: string) {
   }
   const length = Math.min(size - reader.offset, 8 * 1024 * 1024)
   const buffer = Buffer.alloc(length)
-  const file = openSync(path, "r")
+  const file = openSync(filePath(path), "r")
   const read = readSync(file, buffer, 0, length, reader.offset)
   closeSync(file)
   reader.offset += read
@@ -2018,15 +2445,16 @@ function newLines(path: string) {
 
 function listDir(dir: string) {
   try {
-    return readdirSync(dir)
+    return listFolder(dir)
   } catch {
     return []
   }
 }
 
+// A fixture's files were all changed just now.
 function modified(path: string) {
   try {
-    return statSync(path).mtimeMs
+    return FIXTURE ? (filePath(path) ? now() : 0) : statSync(path).mtimeMs
   } catch {
     return 0
   }
@@ -2097,7 +2525,7 @@ function readClaude(path: string, agent: boolean) {
     const meta = json<{ description?: string }>(
       (() => {
         try {
-          const file = openSync(path.replace(/\.jsonl$/, ".meta.json"), "r")
+          const file = openSync(filePath(path.replace(/\.jsonl$/, ".meta.json")), "r")
           const buffer = Buffer.alloc(4096)
           const read = readSync(file, buffer, 0, 4096, 0)
           closeSync(file)
@@ -2337,8 +2765,8 @@ function sampleCloud() {
   }
   // Codex files by the day they started: today's and yesterday's can still be running.
   for (const offset of [0, 1]) {
-    const day = new Date(today - offset * 86400000)
-    const dir = `${CODEX_SESSIONS}/${day.getFullYear()}/${String(day.getMonth() + 1).padStart(2, "0")}/${String(day.getDate()).padStart(2, "0")}`
+    const day = localTime(today - offset * 86400000)
+    const dir = `${CODEX_SESSIONS}/${day.year}/${String(day.month + 1).padStart(2, "0")}/${String(day.day).padStart(2, "0")}`
     for (const name of listDir(dir)) {
       const path = `${dir}/${name}`
       if (name.endsWith(".jsonl") && modified(path) >= today) {
@@ -2354,15 +2782,15 @@ function sampleCloud() {
     }
   }
   const output = [...sessions.values()].reduce((sum, session) => sum + session.output, 0)
-  const now = Date.now()
+  const at = now()
   if (cloudOutput >= 0 && cloudSampledAt) {
     pushHistory(
       cloudFlow,
-      (Math.max(0, output - cloudOutput) / Math.max(0.001, (now - cloudSampledAt) / 1000)) * 60,
+      (Math.max(0, output - cloudOutput) / Math.max(0.001, (at - cloudSampledAt) / 1000)) * 60,
     )
   }
   cloudOutput = output
-  cloudSampledAt = now
+  cloudSampledAt = at
 }
 
 async function readInfo() {
@@ -2419,6 +2847,10 @@ async function readInfo() {
   }
 }
 
+// In a fixture the timers are the scheduler's own, run as advance() steps the clock, so every run
+// samples the same things in the same order.
+const timers: { due: number; ms: number; tick: () => Promise<void> }[] = []
+
 function every(ms: number, task: () => unknown) {
   let busy = false
   const tick = async () => {
@@ -2433,7 +2865,38 @@ function every(ms: number, task: () => unknown) {
     }
   }
   void tick()
-  setInterval(tick, ms).unref()
+  if (FIXTURE) {
+    timers.push({ due: now() + ms, ms, tick })
+  } else {
+    setInterval(tick, ms).unref()
+  }
+}
+
+/** Moves a fixture's clock on by `ms`, running each timer as it comes due and letting it finish. */
+async function advance(ms: number) {
+  const end = fixtureClock.at + ms
+  // Whatever was started before, like the first samples, lands first.
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  await stepTo(end)
+}
+
+async function stepTo(end: number) {
+  let next: (typeof timers)[number] | undefined
+  for (const timer of timers) {
+    if (timer.due <= end && (!next || timer.due < next.due)) {
+      next = timer
+    }
+  }
+  if (!next) {
+    fixtureClock.at = end
+    return
+  }
+  fixtureClock.at = next.due
+  next.due += next.ms
+  void next.tick()
+  // A fixture answers at once, so one turn of the event loop lets every reply land.
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  await stepTo(end)
 }
 
 void readInfo()
@@ -2459,7 +2922,7 @@ let factIndex = 0
 let factChanged = 0
 let factSkip = false
 function facts() {
-  const uptime = Date.now() / 1000 - info.boot
+  const uptime = now() / 1000 - info.boot
   const list: string[] = []
   const cores = state.cores.length
   list.push(
@@ -3445,25 +3908,24 @@ function drawModels(frame: Frame, rect: Rect) {
   ]
   text(frame, inner.x, y++, setup.filter(Boolean).join(" · "), { fg: FAINT }, inner)
   const users = clientsOf(model)
-  label(
-    frame,
-    inner.x,
-    y++,
-    "used by",
-    users || "no one connected",
-    inner,
-    users ? TEXT : FAINT,
-  )
+  label(frame, inner.x, y++, "used by", users || "no one connected", inner, users ? TEXT : FAINT)
   // A batch job working the model: who started it, and how far it has got.
   for (const job of jobsOf(model)) {
     if (y >= bottom - 3) {
       break
     }
-    const since = new Date(job.started)
-    const when = job.started ? ` at ${pad(since.getHours())}:${pad(since.getMinutes())}` : ""
+    const since = localTime(job.started)
+    const when = job.started ? ` at ${pad(since.hours)}:${pad(since.minutes)}` : ""
     const x = text(frame, inner.x, y, "▶ ", { fg: GREEN, bold: true }, inner)
     const after = text(frame, x, y, job.name, { fg: TEXT, bold: true }, inner)
-    text(frame, after, y++, ` · started${job.by ? ` by ${job.by}` : ""}${when}`, { fg: MUTED }, inner)
+    text(
+      frame,
+      after,
+      y++,
+      ` · started${job.by ? ` by ${job.by}` : ""}${when}`,
+      { fg: MUTED },
+      inner,
+    )
     if (job.total) {
       const stalled = jobStalled(job)
       const left = jobLeft(job)
@@ -3527,7 +3989,15 @@ function drawModels(frame: Frame, rect: Rect) {
       x = model.lastRate
         ? label(frame, x, y, "last speed", `${model.lastRate.toFixed(1)} tok/s`, inner, GREEN)
         : model.locked
-          ? label(frame, x, y, "speed", "unknown · its stats need the key it was started with", inner, MUTED)
+          ? label(
+              frame,
+              x,
+              y,
+              "speed",
+              "unknown · its stats need the key it was started with",
+              inner,
+              MUTED,
+            )
           : label(frame, x, y, "speed", "— no tokens yet", inner, MUTED)
     }
     const prefill = model.prefill > 0 ? model.prefill : prefillAverage
@@ -3701,8 +4171,8 @@ function localSavings() {
 
 function drawCloud(frame: Frame, rect: Rect) {
   const all = [...sessions.values()]
-  const now = Date.now()
-  const working = all.filter((session) => now - session.updated < 30_000)
+  const time = now()
+  const working = all.filter((session) => time - session.updated < 30_000)
   const spend = all.reduce((sum, session) => sum + session.cost, 0)
   const title = `Cloud models · ${working.length} working${spend >= 0.01 ? ` · ~$${spend.toFixed(2)} today` : ""}`
   const inner = panel(frame, rect, title, BLUE)
@@ -3724,7 +4194,7 @@ function drawCloud(frame: Frame, rect: Rect) {
   const bottom = inner.y + inner.rows
   const footer = Math.min(4, Math.max(0, inner.rows - 2))
   const active = all
-    .filter((session) => now - session.updated < 15 * 60_000)
+    .filter((session) => time - session.updated < 15 * 60_000)
     .toSorted((a, b) => b.updated - a.updated)
   const pulse = 0.5 + 0.5 * Math.sin(frame.time / 200)
   let y = inner.y
@@ -3732,10 +4202,10 @@ function drawCloud(frame: Frame, rect: Rect) {
     if (y >= bottom - footer) {
       break
     }
-    const live = now - session.updated < 30_000
+    const live = time - session.updated < 30_000
     const dot = live ? rgb(0.3 * pulse, 0.5 + 0.2 * pulse, 0.7 + 0.3 * pulse) : FAINT
     text(frame, inner.x, y, live ? "●" : "○", { fg: dot }, inner)
-    const doing = live ? session.activity || "thinking" : `idle ${ago(now - session.updated)}`
+    const doing = live ? session.activity || "thinking" : `idle ${ago(time - session.updated)}`
     const right = ` ${shortModel(session.model).padEnd(9)} ${truncate(doing, 13).padEnd(13)}`
     const nameWidth = Math.max(6, inner.columns - 2 - right.length)
     const name = `${session.agent ? "↳ " : ""}${session.title || session.project || session.app}`
@@ -3778,8 +4248,8 @@ function drawCloud(frame: Frame, rect: Rect) {
   }
   if (footer >= 2 && codexLimit.seen) {
     const resets =
-      codexLimit.resets > now
-        ? ` · resets ${compactDuration((codexLimit.resets - now) / 1000)}`
+      codexLimit.resets > time
+        ? ` · resets ${compactDuration((codexLimit.resets - time) / 1000)}`
         : ""
     const span =
       codexLimit.window >= 10080
@@ -3967,9 +4437,9 @@ function troubleNow() {
 }
 
 function checkTrouble() {
-  const now = troubleNow()
-  for (const kind of new Set([...trouble.held.keys(), ...now.map((item) => item.kind)])) {
-    const found = now.find((item) => item.kind === kind)
+  const current = troubleNow()
+  for (const kind of new Set([...trouble.held.keys(), ...current.map((item) => item.kind)])) {
+    const found = current.find((item) => item.kind === kind)
     const held = trouble.held.get(kind) ?? { on: 0, off: 0, last: found as Trouble }
     if (found) {
       held.on++
@@ -3998,7 +4468,7 @@ function checkTrouble() {
 }
 
 function notify(item: Trouble) {
-  const at = Date.now()
+  const at = now()
   if (
     process.env.MACPULSE_NOTIFY === "0" ||
     process.env.MACPULSE_SNAPSHOT ||
@@ -4021,7 +4491,7 @@ function notify(item: Trouble) {
 function troubleAdvice(items: Trouble[]) {
   const kinds = new Set(items.map((item) => item.kind))
   if (kinds.has("gpu") || kinds.has("swap") || kinds.has("pressure")) {
-    const at = Date.now()
+    const at = now()
     const idle = [...models.values()]
       .filter(
         (model) =>
@@ -4130,14 +4600,22 @@ function drawHeader(frame: Frame, rect: Rect) {
     info.macos ? `macOS ${info.macos} (${info.build})` : "",
   ].filter(Boolean)
   x = text(frame, x + 2, rect.y, parts.join(" · "), { fg: MUTED }, rect)
-  const uptime = `up ${duration(Date.now() / 1000 - info.boot)}`
-  const now = new Date()
-  const clock = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
-  const right = `${uptime}  ${clock} `
+  const time = now()
+  const uptime = `up ${duration(time / 1000 - info.boot)}`
+  const local = localTime(time)
+  const hhmmss = `${pad(local.hours)}:${pad(local.minutes)}:${pad(local.seconds)}`
+  const right = `${uptime}  ${hhmmss} `
   if (rect.columns - right.length > x + 2) {
     const y = rect.y
     text(frame, rect.x + rect.columns - right.length, y, uptime, { fg: GREEN }, rect)
-    text(frame, rect.x + rect.columns - clock.length - 1, y, clock, { fg: TEXT, bold: true }, rect)
+    text(
+      frame,
+      rect.x + rect.columns - hhmmss.length - 1,
+      y,
+      hhmmss,
+      { fg: TEXT, bold: true },
+      rect,
+    )
   }
 }
 
@@ -4264,7 +4742,7 @@ if (process.env.MACPULSE_SNAPSHOT) {
     columns: Number(process.env.COLUMNS ?? 140),
     rows: Number(process.env.LINES ?? 44),
   })
-  setTimeout(() => {
+  const shoot = () => {
     for (const shortcut of (process.env.MACPULSE_PRESS ?? "").split(" ").filter(Boolean)) {
       app.press(shortcut)
     }
@@ -4280,7 +4758,23 @@ if (process.env.MACPULSE_SNAPSHOT) {
       )
     }
     process.exit(0)
-  }, 6500)
+  }
+  if (FIXTURE) {
+    void advance(6500).then(shoot)
+  } else {
+    setTimeout(shoot, 6500)
+  }
 } else {
+  if (FIXTURE) {
+    let stepping = false
+    setInterval(() => {
+      if (!stepping) {
+        stepping = true
+        void advance(100).then(() => {
+          stepping = false
+        })
+      }
+    }, 100).unref()
+  }
   runApp({ fps: 30, view, keys })
 }
