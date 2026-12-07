@@ -1,7 +1,7 @@
 import { json } from "../../core/format.ts"
-import { run } from "../../core/io.ts"
+import { act, run, told } from "../../core/io.ts"
 import { mac } from "../../core/state.ts"
-import { type EngineAdapter, models, newModel } from "./model.ts"
+import { type EngineAdapter, type LocalModel, models, newModel } from "./model.ts"
 
 const LMS = `${mac.home}/.lmstudio/bin/lms`
 
@@ -54,6 +54,25 @@ async function sampleLmStudio() {
 // LM Studio's local server, where it listens unless told otherwise.
 const LMS_SERVER = "http://127.0.0.1:1234"
 
+// lms unload takes the identifier `lms ps` gave.
+async function lmStudioUnload(model: LocalModel) {
+  const done = await act({
+    what: `unload ${model.name}`,
+    kind: "run",
+    command: LMS,
+    args: ["unload", model.id.slice("lms:".length)],
+  })
+  return {
+    ok: done.ok,
+    mode: done.mode,
+    text: told(
+      done.mode,
+      done.ok ? `unloaded ${model.name}` : `LM Studio didn't unload ${model.name}`,
+      `unload ${model.name}`,
+    ),
+  }
+}
+
 /** LM Studio's models, asked for by the identifier `lms ps` gave. */
 const lmStudioAdapter: EngineAdapter = {
   name: "LM Studio",
@@ -61,6 +80,7 @@ const lmStudioAdapter: EngineAdapter = {
   api: () => `${LMS_SERVER}/v1`,
   requestName: (model) => model.id.slice("lms:".length),
   headers: () => Promise.resolve({}),
+  unload: { label: "Unload", note: () => "LM Studio frees it", run: lmStudioUnload },
 }
 
 export { LMS, lmStudioAdapter, sampleLmStudio }

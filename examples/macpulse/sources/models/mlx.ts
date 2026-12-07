@@ -1,5 +1,5 @@
 import { bundleOf, scriptOf } from "../processes.ts"
-import { type EngineAdapter, flagOf, models, newModel } from "./model.ts"
+import { type EngineAdapter, flagOf, models, newModel, stopServer } from "./model.ts"
 
 // An MLX server, mlx_lm's or one an app runs: its arguments name the model and where it listens.
 function openMlx(id: string, pid: number, args: string[], command: string) {
@@ -22,6 +22,7 @@ const mlxAdapter: EngineAdapter = {
   api: (model) => (model.endpoint ? `${model.endpoint}/v1` : ""),
   requestName: () => "",
   headers: () => Promise.resolve({}),
+  unload: stopServer,
 }
 
 export { mlxAdapter, openMlx }
