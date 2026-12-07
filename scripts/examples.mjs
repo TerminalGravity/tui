@@ -3,7 +3,8 @@
 // sharded across CI jobs by name, and each shard runs its examples with bounded
 // concurrency. On a pull request, --changed-base limits the run to the examples
 // the pull request changed plus a small smoke set; a change to the library, the
-// shared example code or the build tooling builds everything.
+// shared example code or the build tooling builds everything. A change under
+// examples/<name>/ counts as a change to example <name>.
 //
 //   node scripts/examples.mjs build [options]
 //   node scripts/examples.mjs coverage [options]
@@ -151,7 +152,8 @@ function select(names, base) {
   }
   const picked = new Set(SMOKE)
   for (const file of changed) {
-    const match = /^examples\/([^/]+)\.ts$/.exec(file)
+    // An example is its top-level file and, for a big one, a folder of the same name.
+    const match = /^examples\/([^/]+)(?:\.ts$|\/)/.exec(file)
     if (match) {
       picked.add(match[1])
     }
