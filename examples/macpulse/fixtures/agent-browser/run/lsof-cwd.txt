@@ -1,0 +1,15 @@
+p6101
+fcwd
+n/Users/river/acme/widgets/.claude/worktrees/fix-login
+p6102
+fcwd
+n/Users/river/acme/widgets/.claude/worktrees/fix-login
+p6103
+fcwd
+n/Users/river/acme/widgets/.claude/worktrees/fix-login
+p6201
+fcwd
+n/Users/river/acme/widgets
+p6301
+fcwd
+n/Users/river/labs/site-audit

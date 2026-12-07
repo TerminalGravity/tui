@@ -1,0 +1,9 @@
+Processes: 52 total, 3 running, 49 sleeping, 1400 threads
+
+PID    MEM    POWER
+401    420M   5.0
+3300   330M   0.0
+4000   120M   0.0
+4242   96M    0.0
+5100   540M   2.0
+5200   460M   1.0

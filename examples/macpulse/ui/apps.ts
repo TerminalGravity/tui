@@ -1,9 +1,11 @@
 import {
+  type Color,
   type StyleInput,
   type Frame,
   type Rect,
   text,
   truncate,
+  widthOf,
 } from "../../../packages/tui/src/index.ts"
 import { bytes } from "../core/format.ts"
 import { type AppUsage, info, state } from "../core/state.ts"
@@ -12,6 +14,7 @@ import { containers } from "../sources/docker.ts"
 import { models, shortOwner } from "../sources/models/model.ts"
 import { statusOf } from "../sources/models/status.ts"
 import { quiet, quitWorthy } from "../sources/processes.ts"
+import { type BrowserGroup, browsers, sessionNames } from "../sources/tracing/browsers.ts"
 import { meterRow, panel } from "./widgets.ts"
 
 function sortKey(app: AppUsage) {
@@ -144,11 +147,108 @@ function drawProcesses(frame: Frame, rect: Rect) {
     appsMemory += app.memory
   }
   const listRows = Math.max(0, bottom - y - 1)
-  const showRest = state.mem.used > 0 && state.procs.length > 0 && sorted.length < listRows
+  // agent-browser's sessions sit under its row, one line per agent and project, the way a model's
+  // host app sits under the model; their names get a line of their own only when there's room.
+  const lines: { app: AppUsage; group?: BrowserGroup; detail?: string }[] = []
+  for (const app of sorted) {
+    lines.push({ app })
+    if (app.name === "agent-browser") {
+      for (const group of browsers.groups.slice(0, 4)) {
+        lines.push({ app, group })
+      }
+    }
+  }
+  const named = lines.filter((line) => line.group?.sessions.length).length
+  if (named && lines.length + named < listRows - 1) {
+    for (let at = lines.length - 1; at >= 0; at--) {
+      const line = lines[at]
+      if (line?.group?.sessions.length) {
+        lines.splice(at + 1, 0, { app: line.app, detail: sessionNames(line.group.sessions) })
+      }
+    }
+  }
+  const showRest = state.mem.used > 0 && state.procs.length > 0 && lines.length < listRows
   const moreY = showRest ? bottom - 2 : bottom - 1
-  const shownApps = sorted.slice(0, showRest ? listRows - 1 : listRows)
+  const shownLines = lines.slice(0, showRest ? listRows - 1 : listRows)
+  const shownApps = shownLines
+    .filter((line) => !line.group && line.detail === undefined)
+    .map((line) => line.app)
+
+  function drawColumns(
+    memory: number,
+    share: number,
+    cpu: number,
+    memColor: Color,
+    competing: boolean,
+  ) {
+    const gpu = Math.min(1, share)
+    const memText = bytes(memory, memory >= 1024 ** 3 && memory < 10 * 1024 ** 3 ? 1 : 0)
+    text(frame, memX, y, memText.padStart(memWidth), { fg: memColor }, inner)
+    if (showGpu) {
+      const gpuText = gpu >= 0.005 ? `${(gpu * 100).toFixed(0)}%` : "·"
+      text(
+        frame,
+        gpuX,
+        y,
+        gpuText.padStart(5),
+        { fg: competing ? RED : gpu > 0.05 ? VIOLET : FAINT, bold: competing },
+        inner,
+      )
+    }
+    if (showCpu) {
+      const cpuText = cpu >= 0.5 ? `${cpu.toFixed(0)}%` : "·"
+      text(
+        frame,
+        cpuX,
+        y,
+        cpuText.padStart(5),
+        { fg: cpu > 100 ? RED : cpu > 25 ? AMBER : cpu >= 0.5 ? MUTED : FAINT },
+        inner,
+      )
+    }
+  }
+
   let shownMemory = 0
-  for (const app of shownApps) {
+  for (const { app, group, detail } of shownLines) {
+    const nameArea = { ...inner, columns: memX - inner.x - 1 }
+    if (detail !== undefined) {
+      text(
+        frame,
+        inner.x + 6,
+        y,
+        truncate(detail, Math.max(4, nameWidth - 4)),
+        { fg: FAINT },
+        nameArea,
+      )
+      y++
+      continue
+    }
+    if (group) {
+      // Short of room, a worktree's repo goes first, then "Code" from "Claude Code".
+      const suffix = ` · ${group.daemons}`
+      const room = Math.max(4, nameWidth - 2 - suffix.length)
+      const project = group.project.split(" · ")[1] ?? group.project
+      const labels = [
+        group.project ? `${group.agent} · ${group.project}` : group.agent,
+        project ? `${group.agent} · ${project}` : group.agent,
+        `${group.agent.replace("Claude Code", "Claude")}${project ? ` · ${project}` : ""}`,
+      ]
+      const title = truncate(
+        `└ ${labels.find((label) => widthOf(label) + 2 <= room) ?? labels[2]}`,
+        room,
+      )
+      const after = text(frame, inner.x + 4, y, title, { fg: TEXT }, nameArea)
+      text(frame, after, y, suffix, { fg: FAINT }, nameArea)
+      drawColumns(
+        group.memory,
+        group.gpu,
+        group.cpu,
+        group.memory / total > 0.1 ? AMBER : BLUE,
+        false,
+      )
+      y++
+      continue
+    }
     shownMemory += app.memory
     const gpu = Math.min(1, app.gpu)
     // A non-model app using the GPU while a model generates is taking time from it.
@@ -163,11 +263,17 @@ function drawProcesses(frame: Frame, rect: Rect) {
       { fg: app.model ? GREEN : competing ? RED : AMBER, bold: true },
       inner,
     )
+    const sessions = app.name === "agent-browser" ? browsers.sessions : 0
+    const counted = ` · ${sessions} session${sessions === 1 ? "" : "s"}`
     const suffix = app.model
       ? ` ${shortOwner(app.name.replace(/ model$/, ""))}`
-      : app.count > 1
-        ? ` ×${app.count}`
-        : ""
+      : sessions
+        ? app.name.length + counted.length <= nameWidth
+          ? counted
+          : ` · ${sessions}`
+        : app.count > 1
+          ? ` ×${app.count}`
+          : ""
     const indent = hosts.includes(app) ? 2 : 0
     const title = truncate(
       `${indent ? "└ " : ""}${app.model || app.name}`,
@@ -181,7 +287,6 @@ function drawProcesses(frame: Frame, rect: Rect) {
       { fg: app.system ? MUTED : TEXT, bold: Boolean(app.model) },
       inner,
     )
-    const nameArea = { ...inner, columns: memX - inner.x - 1 }
     const end = text(frame, after, y, suffix, { fg: FAINT }, nameArea)
     // The app's name goes first; its containers' trouble takes what room is left.
     const room = memX - 1 - end
@@ -190,34 +295,13 @@ function drawProcesses(frame: Frame, rect: Rect) {
     }
     // A model is meant to be big: only other apps get warning colors for their size.
     const memShare = app.memory / total
-    const memColor = app.model ? GREEN : memShare > 0.1 ? AMBER : quit ? AMBER : BLUE
-    const memText = bytes(
+    drawColumns(
       app.memory,
-      app.memory >= 1024 ** 3 && app.memory < 10 * 1024 ** 3 ? 1 : 0,
+      app.gpu,
+      app.cpu,
+      app.model ? GREEN : memShare > 0.1 ? AMBER : quit ? AMBER : BLUE,
+      competing,
     )
-    text(frame, memX, y, memText.padStart(memWidth), { fg: memColor }, inner)
-    if (showGpu) {
-      const gpuText = gpu >= 0.005 ? `${(gpu * 100).toFixed(0)}%` : "·"
-      text(
-        frame,
-        gpuX,
-        y,
-        gpuText.padStart(5),
-        { fg: competing ? RED : gpu > 0.05 ? VIOLET : FAINT, bold: competing },
-        inner,
-      )
-    }
-    if (showCpu) {
-      const cpuText = app.cpu >= 0.5 ? `${app.cpu.toFixed(0)}%` : "·"
-      text(
-        frame,
-        cpuX,
-        y,
-        cpuText.padStart(5),
-        { fg: app.cpu > 100 ? RED : app.cpu > 25 ? AMBER : app.cpu >= 0.5 ? MUTED : FAINT },
-        inner,
-      )
-    }
     y++
   }
   // The key for the marks, only those on screen.

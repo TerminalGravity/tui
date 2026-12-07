@@ -4,6 +4,12 @@ import { run } from "../core/io.ts"
 import { type AppUsage, state } from "../core/state.ts"
 import { type LocalModel, models } from "./models/model.ts"
 import { footprints } from "./system/footprints.ts"
+import {
+  type BrowserProcess,
+  isAgentBrowser,
+  isBrowserDaemon,
+  sampleBrowsers,
+} from "./tracing/browsers.ts"
 
 // Helpers, renderers and services are folded into the app they belong to.
 function appName(command: string) {
@@ -183,6 +189,14 @@ async function sampleProcesses() {
     }
   }
 
+  // agent-browser's sessions are detached daemons; what one starts outside an app is its too.
+  const browserDaemons = new Set<number>()
+  for (const [pid, row] of rows) {
+    if (isBrowserDaemon(row.path, row.ppid)) {
+      browserDaemons.add(pid)
+    }
+  }
+
   function groupOf(pid: number, row: { ppid: number; path: string }) {
     if (pid === SELF || row.ppid === SELF) {
       return { name: "macpulse", model: "" }
@@ -194,6 +208,9 @@ async function sampleProcesses() {
         model: held.map((model) => model.name).join(" + "),
       }
     }
+    if (isAgentBrowser(row.path)) {
+      return { name: "agent-browser", model: "" }
+    }
     const base = row.path.split("/").pop() ?? row.path
     const bundle = bundleOf(row.path)
     if (bundle) {
@@ -202,7 +219,10 @@ async function sampleProcesses() {
     // A process started by an app belongs to it, up to the first shell: what runs in a terminal
     // is its own thing, not the terminal's.
     let parent = rows.get(row.ppid)
-    for (let depth = 0; parent && depth < 6; depth++) {
+    for (let depth = 0, up = row.ppid; parent && depth < 6; depth++) {
+      if (browserDaemons.has(up)) {
+        return { name: "agent-browser", model: "" }
+      }
       const parentBase = parent.path.split("/").pop() ?? ""
       if (SHELLS.has(parentBase.replace(/^-/, ""))) {
         break
@@ -211,7 +231,8 @@ async function sampleProcesses() {
       if (parentBundle) {
         return { name: appName(parentBundle), model: "" }
       }
-      parent = rows.get(parent.ppid)
+      up = parent.ppid
+      parent = rows.get(up)
     }
     if (INTERPRETERS.test(base)) {
       const script = scriptOf(processArgs.get(pid) ?? "")
@@ -222,6 +243,7 @@ async function sampleProcesses() {
   }
 
   const apps = new Map<string, AppUsage>()
+  const browserProcs: BrowserProcess[] = []
   appOfPid.clear()
   for (const [pid, row] of rows) {
     const group = groupOf(pid, row)
@@ -248,16 +270,21 @@ async function sampleProcesses() {
       app.bundle = row.path.slice(0, outer + 4)
     }
     app.pids.push(pid)
-    app.count++
-    app.cpu += row.cpu
     // A model's weights are mapped from disk and wired for Metal, which the footprint leaves out.
-    app.memory += group.model
+    const memory = group.model
       ? Math.max(footprint?.memory ?? 0, row.rss)
       : footprint
         ? footprint.memory
         : row.rss
+    const gpu = gpuShares.get(pid) ?? 0
+    app.count++
+    app.cpu += row.cpu
+    app.memory += memory
     app.power += footprint?.power ?? 0
-    app.gpu += gpuShares.get(pid) ?? 0
+    app.gpu += gpu
+    if (group.name === "agent-browser") {
+      browserProcs.push({ pid, ppid: row.ppid, path: row.path, cpu: row.cpu, memory, gpu })
+    }
     // A group is system only if every process in it is.
     app.system &&= isSystem(row.path, group.name)
     apps.set(group.name, app)
@@ -274,6 +301,7 @@ async function sampleProcesses() {
     vm.name = "Docker VM"
     apps.set(vm.name, vm)
   }
+  await sampleBrowsers(browserProcs, (pid) => processArgs.get(pid) ?? "")
   state.procs = [...apps.values()]
 }
 
