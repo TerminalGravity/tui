@@ -10,8 +10,9 @@ const omlx = { pid: 0, uptime: 0, cpu: 0, rss: 0 }
 
 const OMLX_SETTINGS = `${mac.home}/.omlx/settings.json`
 
-// The key lives in the login keychain; oMLX's own settings hold it too. Read once, again on a 401.
-const OMLX_KEYCHAIN = { service: "Hermes oMLX API Key", account: "jack" }
+// oMLX's own settings hold its key. A keychain item can hold it instead, named by
+// MACPULSE_OMLX_KEYCHAIN. Read once, again on a 401.
+const OMLX_KEYCHAIN = process.env.MACPULSE_OMLX_KEYCHAIN ?? ""
 
 let omlxKey: string | undefined
 
@@ -47,15 +48,10 @@ function omlxEndpoint(settings: OmlxSettings | undefined) {
 
 async function omlxApiKey(settings: OmlxSettings | undefined) {
   if (omlxKey === undefined) {
-    const stored = await runSecret("security", [
-      "find-generic-password",
-      "-s",
-      OMLX_KEYCHAIN.service,
-      "-a",
-      OMLX_KEYCHAIN.account,
-      "-w",
-    ])
-    omlxKey = stored.trim() || settings?.auth?.api_key || ""
+    const stored = OMLX_KEYCHAIN
+      ? await runSecret("security", ["find-generic-password", "-s", OMLX_KEYCHAIN, "-w"])
+      : ""
+    omlxKey = settings?.auth?.api_key || stored.trim() || ""
   }
   return omlxKey
 }
