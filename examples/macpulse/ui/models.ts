@@ -1,0 +1,385 @@
+import {
+  drawSparkline,
+  type Frame,
+  type Rect,
+  rgb,
+  text,
+  truncate,
+} from "../../../packages/tui/src/index.ts"
+import { localTime } from "../core/clock.ts"
+import { bytes, compactDuration, monthDay, pad, short, tokens } from "../core/format.ts"
+import { AMBER, FAINT, GREEN, MUTED, TEAL, TEXT, VIOLET } from "../core/theme.ts"
+import { installed, models, pick, shortOwner } from "../sources/models/model.ts"
+import { statusOf } from "../sources/models/status.ts"
+import { slowdowns, speedStats } from "../sources/speed.ts"
+import { clientsOf } from "../sources/tracing/clients.ts"
+import { jobLeft, jobsOf, jobStalled } from "../sources/tracing/jobs.ts"
+import { label, meterRow, panel } from "./widgets.ts"
+
+function drawModels(frame: Frame, rect: Rect) {
+  const list = [...models.values()].toSorted((a, b) => a.id.localeCompare(b.id))
+  const inner = panel(
+    frame,
+    rect,
+    list.length ? `Local models · ${list.length} loaded` : "Local models",
+    GREEN,
+  )
+  const bottom = inner.y + inner.rows
+  const shelf = [...installed].map(([app, count]) => `${app} ${count}`).join(" · ")
+  if (!list.length) {
+    text(frame, inner.x, inner.y, "Nothing loaded right now.", { fg: MUTED }, inner)
+    text(
+      frame,
+      inner.x,
+      inner.y + 1,
+      "llama.cpp, Ollama, LM Studio, oMLX and MLX show up here.",
+      { fg: FAINT },
+      inner,
+    )
+    if (shelf) {
+      text(frame, inner.x, inner.y + 3, `installed · ${shelf}`, { fg: FAINT }, inner)
+    }
+    return
+  }
+  // Unless one was picked with m, follow whichever is generating.
+  const busy = list.find((model) => statusOf(model)[0] === "generating")
+  if (!pick.manual && busy) {
+    pick.id = busy.id
+  }
+  const model = list.find((candidate) => candidate.id === pick.id) ?? list[0]
+  if (!model) {
+    return
+  }
+  pick.id = model.id
+  const pulse = 0.5 + 0.5 * Math.sin(frame.time / 180)
+  let y = inner.y
+
+  // With more than one loaded, a line each, and the chosen one in full below.
+  const lines = list.length > 1 ? Math.min(list.length, Math.max(1, Math.floor(inner.rows / 4))) : 0
+  const sizeWidth = 9
+  for (let at = 0; at < lines; at++) {
+    const item = list[at]
+    if (!item) {
+      break
+    }
+    const [status, color] = statusOf(item)
+    const chosen = item.id === model.id
+    const live = status === "generating" || status === "reading prompt" || status === "busy"
+    text(frame, inner.x, y, chosen ? "▸" : " ", { fg: TEXT, bold: true }, inner)
+    text(
+      frame,
+      inner.x + 1,
+      y,
+      "●",
+      { fg: live ? rgb(pulse * 0.4, 0.5 + pulse * 0.5, 0.4) : FAINT },
+      inner,
+    )
+    const right = `${shortOwner(item.owner).padStart(9)} ${(item.size ? bytes(item.size, 0) : "").padStart(sizeWidth - 3)}  ${status.padEnd(10)}`
+    const nameWidth = Math.max(4, inner.columns - 3 - right.length - 1)
+    text(
+      frame,
+      inner.x + 3,
+      y,
+      truncate(item.name, nameWidth),
+      { fg: chosen ? TEXT : MUTED, bold: chosen },
+      inner,
+    )
+    const rightX = inner.x + inner.columns - right.length
+    text(frame, rightX, y, shortOwner(item.owner).padStart(9), { fg: FAINT }, inner)
+    text(
+      frame,
+      rightX + 10,
+      y,
+      (item.size ? bytes(item.size, 0) : "").padStart(sizeWidth - 3),
+      { fg: FAINT },
+      inner,
+    )
+    text(frame, rightX + 10 + sizeWidth - 1, y, status, { fg: color }, inner)
+    y++
+  }
+  if (lines) {
+    text(frame, inner.x, y++, "─".repeat(inner.columns), { fg: "#262626" }, inner)
+  } else {
+    const [status, color] = statusOf(model)
+    const live = status !== "idle" && status !== "offline"
+    const x = text(
+      frame,
+      inner.x,
+      y,
+      "●",
+      { fg: live ? rgb(pulse * 0.4, 0.5 + pulse * 0.5, 0.4) : FAINT },
+      inner,
+    )
+    text(
+      frame,
+      x + 1,
+      y,
+      truncate(model.name, inner.columns - status.length - 3),
+      { fg: TEXT, bold: true },
+      inner,
+    )
+    text(
+      frame,
+      inner.x + inner.columns - status.length,
+      y,
+      status,
+      { fg: color, bold: true },
+      inner,
+    )
+    y++
+  }
+
+  const via = model.owner === model.engine ? model.engine : `${model.engine} via ${model.owner}`
+  const about = [
+    model.params,
+    model.quant,
+    model.size ? `${bytes(model.size)} on disk` : "",
+    model.kind,
+    model.quant.toUpperCase().startsWith("UD-") ? "Unsloth Dynamic" : "",
+    model.vision ? "vision" : "",
+    via,
+  ]
+  text(frame, inner.x, y++, about.filter(Boolean).join(" · "), { fg: MUTED }, inner)
+  const setup = [
+    model.ctx
+      ? `ctx ${tokens(model.ctx)}${model.maxCtx > model.ctx ? ` of ${tokens(model.maxCtx)}` : ""}`
+      : "",
+    model.kv ? `KV ${model.kv}` : "",
+    model.flash ? "flash-attn" : "",
+    model.spec ? `spec ${model.spec}` : "",
+    model.uptime ? `up ${compactDuration(model.uptime)}` : "",
+  ]
+  text(frame, inner.x, y++, setup.filter(Boolean).join(" · "), { fg: FAINT }, inner)
+  const users = clientsOf(model)
+  label(frame, inner.x, y++, "used by", users || "no one connected", inner, users ? TEXT : FAINT)
+  // A batch job working the model: who started it, and how far it has got.
+  for (const job of jobsOf(model)) {
+    if (y >= bottom - 3) {
+      break
+    }
+    const since = localTime(job.started)
+    const when = job.started ? ` at ${pad(since.hours)}:${pad(since.minutes)}` : ""
+    const x = text(frame, inner.x, y, "▶ ", { fg: GREEN, bold: true }, inner)
+    const after = text(frame, x, y, job.name, { fg: TEXT, bold: true }, inner)
+    text(
+      frame,
+      after,
+      y++,
+      ` · started${job.by ? ` by ${job.by}` : ""}${when}`,
+      { fg: MUTED },
+      inner,
+    )
+    if (job.total) {
+      const stalled = jobStalled(job)
+      const left = jobLeft(job)
+      const status = stalled
+        ? `no progress for ${compactDuration(stalled)}`
+        : left
+          ? `~${compactDuration(left)} left`
+          : ""
+      const value = `${job.done}/${job.total} · ${((job.done / job.total) * 100).toFixed(0)}%${status ? ` · ${status}` : ""}`
+      const color = stalled ? AMBER : TEAL
+      meterRow(frame, inner, y++, "", job.done / job.total, value, color, { name: 2, value: 7 })
+      if (stalled && job.gap && y < bottom - 3) {
+        text(
+          frame,
+          inner.x + 2,
+          y++,
+          `stuck? it usually reports every ${compactDuration(job.gap)}; check its longest generations`,
+          { fg: AMBER },
+          inner,
+        )
+      }
+    }
+  }
+  if (model.notes.length) {
+    text(frame, inner.x, y++, model.notes.join(" · "), { fg: FAINT }, inner)
+  }
+  y++
+
+  const metric = (key: string) => model.metrics.get(key) ?? 0
+  const footer = 2
+  // A fine-tune: its loss so far, falling as it learns.
+  if (model.engine === "Unsloth" && model.history.length > 1 && y < bottom - footer - 1) {
+    text(frame, inner.x, y++, "loss", { fg: MUTED }, inner)
+    const graph = Math.min(4, bottom - footer - y)
+    drawSparkline(frame, { x: inner.x, y, columns: inner.columns, rows: graph }, model.history, {
+      min: 0,
+      style: { fg: AMBER },
+    })
+    y += graph
+  }
+  if (model.engine === "llama.cpp" && model.pid && y < bottom - footer) {
+    // Speed: live while it writes, the session's average otherwise.
+    const average =
+      metric("tokens_predicted_total") / Math.max(0.001, metric("tokens_predicted_seconds_total"))
+    const prefillAverage =
+      metric("prompt_tokens_total") / Math.max(0.001, metric("prompt_seconds_total"))
+    const live = model.rate > 0
+    const speed = live ? model.rate : average
+    let x = inner.x
+    if (live || model.metrics.size) {
+      x = label(
+        frame,
+        x,
+        y,
+        live ? "speed" : "session avg",
+        `${speed.toFixed(1)} tok/s`,
+        inner,
+        GREEN,
+      )
+    } else {
+      x = model.lastRate
+        ? label(frame, x, y, "last speed", `${model.lastRate.toFixed(1)} tok/s`, inner, GREEN)
+        : model.locked
+          ? label(
+              frame,
+              x,
+              y,
+              "speed",
+              "unknown · its stats need the key it was started with",
+              inner,
+              MUTED,
+            )
+          : label(frame, x, y, "speed", "— no tokens yet", inner, MUTED)
+    }
+    const prefill = model.prefill > 0 ? model.prefill : prefillAverage
+    if (prefill) {
+      label(frame, x + 3, y, "prefill", `${short(prefill)} tok/s`, inner, AMBER)
+    }
+    y++
+    // Against its own history: is this speed normal for this model on this Mac?
+    const stats = speedStats(model)
+    const previous = stats?.runs[stats.runs.length - 1]
+    const current = live ? model.rate : (previous?.rate ?? 0)
+    if (stats && current && y < bottom - footer) {
+      const change = current / Math.max(0.001, stats.typical) - 1
+      const slow = change < -0.2
+      const fast = change > 0.1
+      const after = label(
+        frame,
+        inner.x,
+        y,
+        live ? "vs typical" : "last run vs typical",
+        `${stats.typical.toFixed(1)} tok/s`,
+        inner,
+        MUTED,
+      )
+      const verdict =
+        Math.abs(change) < 0.05
+          ? "  normal"
+          : `  ${change < 0 ? "▼" : "▲"} ${Math.abs(change * 100).toFixed(0)}% ${change < 0 ? "slower" : "faster"}`
+      text(frame, after, y, verdict, { fg: slow ? AMBER : fast ? GREEN : MUTED, bold: slow }, inner)
+      y++
+      if (slow && y < bottom - footer) {
+        const depth = live
+          ? Math.max(
+              0,
+              ...model.slots.filter((slot) => slot.busy).map((slot) => slot.prompt + slot.decoded),
+            )
+          : (previous?.depth ?? 0)
+        const reasons = slowdowns(model, depth, stats.depth)
+        text(
+          frame,
+          inner.x,
+          y++,
+          `why: ${reasons.length ? reasons.join(" · ") : "nothing obvious here"}`,
+          { fg: AMBER },
+          inner,
+        )
+      }
+    }
+    const graph = Math.min(
+      3,
+      Math.max(0, bottom - footer - y - model.slots.length - (stats ? 4 : 2)),
+    )
+    if (graph > 0) {
+      drawSparkline(frame, { x: inner.x, y, columns: inner.columns, rows: graph }, model.history, {
+        min: 0,
+        style: { fg: GREEN },
+      })
+      y += graph
+    }
+    if (stats && y < bottom - footer - model.slots.length - 1) {
+      const width = Math.min(inner.columns - 5, stats.runs.length)
+      text(frame, inner.x, y, "runs", { fg: FAINT }, inner)
+      drawSparkline(
+        frame,
+        { x: inner.x + 5, y, columns: width, rows: 1 },
+        stats.runs.slice(-width).map((entry) => entry.rate),
+        { min: 0, style: { fg: TEAL } },
+      )
+      y++
+      text(
+        frame,
+        inner.x,
+        y++,
+        `best ${stats.best.rate.toFixed(1)} tok/s (${monthDay(stats.best.at)}${stats.best.battery ? ", on battery" : ""}) · ${stats.runs.length} runs · ${short(stats.tokens)} tokens`,
+        { fg: FAINT },
+        inner,
+      )
+    }
+  }
+
+  const drafted = metric("spec_decode_num_draft_tokens_total")
+  const accepted = metric("spec_decode_num_accepted_tokens_total")
+  if (drafted && y < bottom - footer) {
+    meterRow(
+      frame,
+      inner,
+      y++,
+      "drafts",
+      accepted / drafted,
+      `${((accepted / drafted) * 100).toFixed(0)}% kept`,
+      VIOLET,
+    )
+  }
+  const fresh = metric("prompt_tokens_total")
+  const reused = metric("prompt_tokens_cached_total")
+  if (fresh + reused && y < bottom - footer) {
+    meterRow(
+      frame,
+      inner,
+      y++,
+      "cache",
+      reused / (fresh + reused),
+      `${((reused / (fresh + reused)) * 100).toFixed(0)}% reused`,
+      TEAL,
+    )
+  }
+
+  // Slots, each a conversation: how much of its context is filled, and what it's doing.
+  for (const slot of model.slots) {
+    if (y >= bottom - footer) {
+      break
+    }
+    const used = slot.busy ? slot.prompt + slot.decoded : 0
+    const doing = !slot.busy
+      ? "idle"
+      : slot.decoded > 0
+        ? `+${short(slot.decoded)} out`
+        : `${(((slot.cached + slot.processed) / Math.max(1, slot.prompt)) * 100).toFixed(0)}% read`
+    const value = slot.busy ? `${short(used)}/${tokens(slot.ctx)} ${doing}` : doing
+    const color = !slot.busy ? FAINT : slot.decoded > 0 ? GREEN : AMBER
+    meterRow(frame, inner, y++, `slot ${slot.id}`, slot.ctx ? used / slot.ctx : 0, value, color)
+  }
+
+  const out = metric("tokens_predicted_total")
+  const running = metric("requests_processing")
+  const queued = metric("requests_deferred")
+  const session = model.metrics.size
+    ? `session ${short(fresh + reused)} in · ${short(out)} out${running || queued ? ` · ${running} running, ${queued} queued` : ""}`
+    : shelf
+      ? `installed · ${shelf}`
+      : ""
+  text(frame, inner.x, bottom - 2, session, { fg: MUTED }, inner)
+  const meta = [
+    model.engine === "llama.cpp" && model.build ? `llama.cpp ${model.build}` : "",
+    model.endpoint.replace(/^https?:\/\//, ""),
+    model.rss ? `${bytes(model.rss)} rss` : "",
+    model.pid ? `pid ${model.pid}` : "",
+  ]
+  text(frame, inner.x, bottom - 1, meta.filter(Boolean).join(" · "), { fg: FAINT }, inner)
+}
+
+export { drawModels }
