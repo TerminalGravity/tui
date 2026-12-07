@@ -181,19 +181,18 @@ function facts() {
   if (state.mem.swapUsed > 1024 ** 3) {
     list.push(`${bytes(state.mem.swapUsed)} is swapped out: your SSD is moonlighting as RAM.`)
   }
-  list.unshift(...system)
-  // Every other fact is about the loaded models, so what they're doing comes round often.
+  about.push(...list)
+  // Three live facts to each bit of trivia, so what the models are doing comes round often; each
+  // fact shows once before the list starts again.
   const mixed: string[] = []
-  for (let at = 0; at < Math.max(list.length, about.length); at++) {
-    const own = list[at]
-    const model = about[at]
-    if (own) {
-      mixed.push(own)
-    }
-    if (model) {
-      mixed.push(model)
+  let trivia = 0
+  for (let at = 0; at < about.length; at++) {
+    mixed.push(about[at] ?? "")
+    if (at % 3 === 2 && trivia < system.length) {
+      mixed.push(system[trivia++] ?? "")
     }
   }
+  mixed.push(...system.slice(trivia))
   return mixed
 }
 
