@@ -30,6 +30,7 @@ Sources sample the Mac and write what they find into shared state. Panels read t
 
 - `system/` reads the CPU, GPU, memory, network, power, disk, sensors, per-process footprints and the machine's own description.
 - `processes.ts` groups processes into apps, counts each app's CPU, GPU and memory, and names Docker's VM.
+- `docker.ts` counts restarting and recently failed containers, asking Docker only while Docker Desktop runs.
 - `models/model.ts` defines `LocalModel`, the record every engine fills in, and `EngineAdapter`.
 - `models/discover.ts` finds model servers in the process list and asks each engine what it has loaded.
 - `models/llama.ts`, `ollama.ts`, `lmstudio.ts`, `omlx.ts`, `mlx.ts` and `unsloth.ts` each read one engine and define its adapter.
