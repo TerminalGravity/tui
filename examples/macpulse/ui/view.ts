@@ -60,7 +60,7 @@ function view(frame: Frame) {
     }
   }
   if (bottom) {
-    const [procs, modelArea, aura] = split(bottom, "columns", [-3, -4, -3])
+    const [procs, modelArea, aura] = split(bottom, "columns", [-4, -4, -2])
     if (procs && modelArea && aura) {
       drawProcesses(frame, procs)
       drawModels(frame, modelArea)

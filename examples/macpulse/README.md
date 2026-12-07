@@ -82,8 +82,9 @@ Sources sample the Mac and write what they find into shared state. Panels read t
 - `view.ts` lays out the panels and glides the shown values toward the sampled ones.
 - `widgets.ts` draws a panel's box, a label and a meter row.
 - `cpu.ts`, `gpu.ts`, `memory.ts`, `power.ts`, `thermals.ts`, `network.ts`, `apps.ts`, `models.ts`, `cloud.ts` and `aura.ts` each draw one panel.
+- `generating.ts` draws the now generating card in the aura panel, under a plasma band of at most ten rows: the busiest model, who it works for, its speed, its recent speeds and how full its context is; a model whose stats are locked shows its GPU share instead, and with nothing generating, the last run.
 - `trouble.ts` draws the warning banner, `header.ts` the top line and `footer.ts` the key hints.
-- `facts.ts` works out the facts the aura panel shows, and `keys.ts` handles keys.
+- `facts.ts` works out the facts the aura panel shows, three about the models to each bit of trivia, and `keys.ts` handles keys.
 
 `cli/` holds the commands:
 
@@ -107,7 +108,7 @@ Add `MACPULSE_SNAPSHOT=1` to print one screen as text after six and a half secon
 MACPULSE_SNAPSHOT=1 MACPULSE_FIXTURE=examples/macpulse/fixtures/demo COLUMNS=200 LINES=56 node examples/macpulse.ts
 ```
 
-The demo is a made-up Mac. A llama.cpp model is served by Unsloth Studio, two containers started by a benchmark app call it through Studio, one of them making progress and one stalled, and an idle Ollama model is loaded. Docker's VM runs alongside, and the chip is throttling for heat.
+The demo is a made-up Mac. A llama.cpp model is served by Unsloth Studio, two containers started by a benchmark app call it through Studio, one of them making progress and one stalled, and an idle Ollama model is loaded. Docker's VM runs alongside, and the chip is throttling for heat. The `idle` fixture is the same Mac a few seconds after the model finished its reply, with the containers gone; it reuses the demo's files and has only its own slots.
 
 ### The fixture format
 
