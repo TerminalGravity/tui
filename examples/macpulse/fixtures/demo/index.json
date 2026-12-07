@@ -1,0 +1,95 @@
+{
+  "clock": "2026-03-14T15:00:00Z",
+  "utcOffset": 0,
+  "pid": 4242,
+  "host": {
+    "hostname": "studio-mac.local",
+    "home": "/Users/demo",
+    "chip": "Apple M4 Max",
+    "memory": 68719476736,
+    "uptime": 273600,
+    "loadavg": [7.82, 6.41, 5.97],
+    "cores": [0.12, 0.09, 0.15, 0.11, 0.82, 0.77, 0.91, 0.64, 0.58, 0.71, 0.45, 0.39, 0.52, 0.33]
+  },
+  "run": {
+    "sw_vers -productVersion": "run/sw_vers-version.txt",
+    "sw_vers -buildVersion": "run/sw_vers-build.txt",
+    "sysctl -n hw.model": "run/hw-model.txt",
+    "system_profiler SPDisplaysDataType SPHardwareDataType": "run/system_profiler.txt",
+    "sysctl hw.perflevel0.name hw.perflevel0.logicalcpu hw.perflevel1.name hw.perflevel1.logicalcpu": "run/perflevels.txt",
+    "sysctl -n iogpu.wired_limit_mb": "run/wired-limit.txt",
+    "swift -e import Metal; print(MTLCreateSystemDefaultDevice()?.recommendedMaxWorkingSetSize ?? 0)": "run/metal-working-set.txt",
+    "ioreg -r -d 1 -c IOAccelerator": "run/ioreg-accelerator.txt",
+    "vm_stat": "run/vm_stat.txt",
+    "sysctl -n vm.swapusage": "run/swapusage.txt",
+    "sysctl -n kern.memorystatus_vm_pressure_level": "run/pressure.txt",
+    "netstat -ibn": [
+      "run/netstat-0.txt",
+      "run/netstat-1.txt",
+      "run/netstat-2.txt",
+      "run/netstat-3.txt",
+      "run/netstat-4.txt",
+      "run/netstat-5.txt",
+      "run/netstat-6.txt",
+      "run/netstat-7.txt"
+    ],
+    "ioreg -rn AppleSmartBattery": "run/battery.txt",
+    "pmset -g": "run/pmset.txt",
+    "notifyutil -g com.apple.system.thermalpressurelevel": "run/thermal.txt",
+    "ps -Ao pid=,ppid=,pcpu=,rss=,comm=": "run/ps-comm.txt",
+    "ps -Ao pid=,etime=,pcpu=,rss=,args=": "run/ps-args.txt",
+    "ioreg -r -c AGXDeviceUserClient -l": [
+      "run/agx-clients-0.txt",
+      "run/agx-clients-1.txt",
+      "run/agx-clients-2.txt",
+      "run/agx-clients-3.txt"
+    ],
+    "lsof -nP -iTCP -FpnT": "run/lsof.txt",
+    "docker ps -q": "run/docker-ps.txt",
+    "docker inspect --format {{.Name}} {{.Created}} {{range .Config.Env}}{{.}} {{end}} 4f1c2a9b7e30 9a0d3e5c1b72": "run/docker-inspect.txt",
+    "docker logs --timestamps --tail 8 eval-batch": "run/docker-logs-eval-batch.txt",
+    "docker logs --timestamps --tail 8 eval-slow": "run/docker-logs-eval-slow.txt",
+    "df -k /System/Volumes/Data": "run/df.txt",
+    "stat -L -f %z /Users/demo/.unsloth/models/demo-coder-14b-Q4_K_M.gguf": "run/stat-gguf.txt",
+    "curl -s -m 1 http://127.0.0.1:8081/props": "run/llama-props.txt",
+    "curl -s -m 1 http://127.0.0.1:11434/api/ps": "run/ollama-ps.txt",
+    "curl -s -m 2 http://127.0.0.1:11434/api/show -d {\"model\":\"demo-chat:3b\"}": "run/ollama-show.txt",
+    "curl -s -m 1 http://127.0.0.1:11434/api/tags": "run/ollama-tags.txt",
+    "find /Users/demo/.unsloth/studio/outputs -name trainer_state.json -mmin -30": "run/unsloth-outputs.txt",
+    "curl -s -m 1 http://127.0.0.1:8888/api/health": "run/unsloth-health.txt"
+  },
+  "http": {
+    "GET http://127.0.0.1:8081/metrics": {
+      "auth": "Bearer demo-key-not-a-secret",
+      "body": "http/llama-metrics.txt"
+    },
+    "GET http://127.0.0.1:8081/slots": {
+      "auth": "Bearer demo-key-not-a-secret",
+      "body": [
+        "http/llama-slots-0.txt",
+        "http/llama-slots-1.txt",
+        "http/llama-slots-2.txt",
+        "http/llama-slots-3.txt",
+        "http/llama-slots-4.txt",
+        "http/llama-slots-5.txt",
+        "http/llama-slots-6.txt",
+        "http/llama-slots-7.txt"
+      ]
+    },
+    "POST http://127.0.0.1:8081/v1/chat/completions": {
+      "auth": "Bearer demo-key-not-a-secret",
+      "body": "http/llama-chat.txt"
+    },
+    "POST http://127.0.0.1:11434/v1/chat/completions": {
+      "body": "http/ollama-chat.txt"
+    }
+  },
+  "stream": {
+    "top -l 0 -s 3 -stats pid,mem,power": "stream/top.txt",
+    "swift -e import Foundation import IOKit v…fddfb686": "stream/sensors.txt"
+  },
+  "files": {
+    "/Users/demo/.unsloth/studio/run/llama.key": "files/llama.key",
+    "/Users/demo/.config/macpulse/speeds.json": "files/speeds.json.txt"
+  }
+}

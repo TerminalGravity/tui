@@ -1,0 +1,282 @@
+import { now } from "../core/clock.ts"
+import { SELF } from "../core/host.ts"
+import { run } from "../core/io.ts"
+import { type AppUsage, state } from "../core/state.ts"
+import { type LocalModel, models } from "./models/model.ts"
+import { footprints } from "./system/footprints.ts"
+
+// Helpers, renderers and services are folded into the app they belong to.
+function appName(command: string) {
+  if (command.startsWith("com.apple.WebKit")) {
+    return "WebKit"
+  }
+  if (command.startsWith("com.apple.Virtualization")) {
+    return "Virtual Machine"
+  }
+  if (command === "llama-server") {
+    return "llama.cpp"
+  }
+  return command
+    .replace(/^com\.apple\./, "")
+    .replace(/ Helper( \(.*\))?$/, "")
+    .replace(/ \((Renderer|GPU|Plugin|Aperitif.*|.* Renderer|.* Helper)\)$/, "")
+}
+
+const gpuTimes = new Map<number, number>()
+
+const gpuShares = new Map<number, number>()
+
+let gpuSampledAt = 0
+
+async function sampleGpuClients() {
+  const out = await run("ioreg", ["-r", "-c", "AGXDeviceUserClient", "-l"])
+  const totals = new Map<number, number>()
+  // Each client is a block of its own, and its GPU time can come before the line naming its
+  // process: read the block whole.
+  for (const block of out.split("+-o ").slice(1)) {
+    const pid = Number(block.match(/"IOUserClientCreator" = "pid (\d+),/)?.[1] ?? 0)
+    if (!pid) {
+      continue
+    }
+    let sum = 0
+    for (const time of block.matchAll(/"accumulatedGPUTime"=(\d+)/g)) {
+      sum += Number(time[1])
+    }
+    totals.set(pid, (totals.get(pid) ?? 0) + sum)
+  }
+  const at = now()
+  const elapsed = (at - gpuSampledAt) * 1e6
+  gpuShares.clear()
+  if (gpuSampledAt) {
+    for (const [owner, total] of totals) {
+      const before = gpuTimes.get(owner)
+      if (before !== undefined && total > before) {
+        gpuShares.set(owner, (total - before) / elapsed)
+      }
+    }
+  }
+  gpuTimes.clear()
+  for (const [owner, total] of totals) {
+    gpuTimes.set(owner, total)
+  }
+  gpuSampledAt = at
+}
+
+// The tools macpulse runs to sample: they'd only ever show up as macpulse itself.
+const SAMPLERS = new Set([
+  "curl",
+  "ps",
+  "ioreg",
+  "vm_stat",
+  "netstat",
+  "stat",
+  "sysctl",
+  "df",
+  "lms",
+  "pmset",
+  "swift",
+])
+
+const SHELLS = new Set(["zsh", "bash", "sh", "fish", "login", "tmux", "screen", "sudo", "nohup"])
+
+const INTERPRETERS = /^(node|python[\d.]*|Python|bun|deno|ruby|java)$/
+
+// Words a script is often called that say nothing: its folder says more.
+const GENERIC = /^(index|main|server|cli|launch|run|app|bundle|start|__main__)$/
+
+/** The app a path belongs to: the innermost .app, so a helper bundle inside another app is named for itself. */
+function bundleOf(path: string) {
+  const apps = [...path.matchAll(/([^/]+)\.app\//g)].map((match) => match[1] ?? "")
+  const app = apps[apps.length - 1]
+  if (app) {
+    return app === "CodexCLI" ? "Codex" : app === "Unsloth" ? "Unsloth Studio" : app
+  }
+  return path.includes("/.lmstudio/")
+    ? "LM Studio"
+    : path.includes("/.unsloth/")
+      ? "Unsloth Studio"
+      : path.includes("/.hermes/")
+        ? "Hermes"
+        : path.includes("/.ollama/")
+          ? "Ollama"
+          : path.includes("/.codex/")
+            ? "Codex"
+            : ""
+}
+
+function isSystem(path: string, name: string) {
+  // A virtual machine runs from a system framework, but it's the user's to quit.
+  if (name === "Virtual Machine") {
+    return false
+  }
+  return (
+    name === "kernel_task" ||
+    /^\/(System|usr\/libexec|usr\/sbin|usr\/bin|sbin|bin|Library\/Apple)\//.test(path) ||
+    // ps shows root's processes by bare name: a lowercase name ending in d is a daemon.
+    (!path.includes("/") && /^[a-z][\w.-]*d$/.test(name))
+  )
+}
+
+/** What an interpreter is running: `python -m personaplex_mlx.web` is personaplex_mlx. */
+function scriptOf(args: string) {
+  const parts = args.split(/\s+/).slice(1)
+  const module = parts.indexOf("-m")
+  if (module >= 0) {
+    return (parts[module + 1] ?? "").split(".")[0] ?? ""
+  }
+  const script = parts.find((part) => part && !part.startsWith("-"))
+  if (!script) {
+    return ""
+  }
+  const pieces = script.split("/")
+  const file = (pieces.pop() ?? "").replace(/\.(m?js|cjs|ts|py)$/, "").replace(/\.bundle$/, "")
+  return GENERIC.test(file) ? (pieces.pop() ?? file).replace(/^\.$/, file) : file
+}
+
+// The command line of every process, from the models' sampler, which reads them anyway.
+const processArgs = new Map<number, string>()
+
+async function sampleProcesses() {
+  const [out] = await Promise.all([
+    run("ps", ["-Ao", "pid=,ppid=,pcpu=,rss=,comm="]),
+    sampleGpuClients(),
+  ])
+  const rows = new Map<number, { ppid: number; cpu: number; rss: number; path: string }>()
+  for (const line of out.split("\n")) {
+    const match = line.trim().match(/^(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(.*)$/)
+    if (match) {
+      rows.set(Number(match[1]), {
+        ppid: Number(match[2]),
+        cpu: Number(match[3]),
+        rss: Number(match[4]) * 1024,
+        path: match[5] ?? "",
+      })
+    }
+  }
+  state.processCount = rows.size
+
+  // Which processes hold a model. LM Studio runs its models inside its own node worker, so the
+  // big one under ~/.lmstudio is them.
+  const owners = new Map<number, LocalModel[]>()
+  for (const model of models.values()) {
+    if (model.pid) {
+      owners.set(model.pid, [model])
+    }
+  }
+  const studio = [...models.values()].filter((model) => model.owner === "LM Studio" && !model.pid)
+  if (studio.length) {
+    let biggest = 0
+    let most = 0
+    for (const [pid, row] of rows) {
+      const memory = footprints.get(pid)?.memory ?? row.rss
+      if (row.path.includes("/.lmstudio/") && memory > most) {
+        biggest = pid
+        most = memory
+      }
+    }
+    if (biggest && most > 1024 ** 3) {
+      owners.set(biggest, studio)
+    }
+  }
+
+  function groupOf(pid: number, row: { ppid: number; path: string }) {
+    if (pid === SELF || row.ppid === SELF) {
+      return { name: "macpulse", model: "" }
+    }
+    const held = owners.get(pid)
+    if (held) {
+      return {
+        name: `${held[0]?.owner ?? "local"} model`,
+        model: held.map((model) => model.name).join(" + "),
+      }
+    }
+    const base = row.path.split("/").pop() ?? row.path
+    const bundle = bundleOf(row.path)
+    if (bundle) {
+      return { name: appName(bundle), model: "" }
+    }
+    // A process started by an app belongs to it, up to the first shell: what runs in a terminal
+    // is its own thing, not the terminal's.
+    let parent = rows.get(row.ppid)
+    for (let depth = 0; parent && depth < 6; depth++) {
+      const parentBase = parent.path.split("/").pop() ?? ""
+      if (SHELLS.has(parentBase.replace(/^-/, ""))) {
+        break
+      }
+      const parentBundle = bundleOf(parent.path)
+      if (parentBundle) {
+        return { name: appName(parentBundle), model: "" }
+      }
+      parent = rows.get(parent.ppid)
+    }
+    if (INTERPRETERS.test(base)) {
+      const script = scriptOf(processArgs.get(pid) ?? "")
+      const interpreter = base.replace(/[\d.]+$/, "")
+      return { name: script ? `${interpreter} · ${script}` : interpreter, model: "" }
+    }
+    return { name: appName(base), model: "" }
+  }
+
+  const apps = new Map<string, AppUsage>()
+  appOfPid.clear()
+  for (const [pid, row] of rows) {
+    const group = groupOf(pid, row)
+    if (SAMPLERS.has(group.name)) {
+      continue
+    }
+    const app = apps.get(group.name) ?? {
+      name: group.name,
+      count: 0,
+      cpu: 0,
+      memory: 0,
+      gpu: 0,
+      power: 0,
+      model: group.model,
+      system: !group.model && isSystem(row.path, group.name),
+    }
+    const footprint = footprints.get(pid)
+    appOfPid.set(pid, group.name)
+    app.count++
+    app.cpu += row.cpu
+    // A model's weights are mapped from disk and wired for Metal, which the footprint leaves out.
+    app.memory += group.model
+      ? Math.max(footprint?.memory ?? 0, row.rss)
+      : footprint
+        ? footprint.memory
+        : row.rss
+    app.power += footprint?.power ?? 0
+    app.gpu += gpuShares.get(pid) ?? 0
+    // A group is system only if every process in it is.
+    app.system &&= isSystem(row.path, group.name)
+    apps.set(group.name, app)
+  }
+  // Docker Desktop runs its containers in a Virtualization.framework VM, which macOS names only
+  // "Virtual Machine".
+  const vm = apps.get("Virtual Machine")
+  const dockerVm = [...rows.values()].some((row) => row.path.includes("com.docker.virtualization"))
+  if (vm && vm.count === 1 && dockerVm) {
+    apps.delete(vm.name)
+    vm.name = "Docker VM"
+    apps.set(vm.name, vm)
+  }
+  state.procs = [...apps.values()]
+}
+
+// The app each process was counted under, as the apps panel names it.
+const appOfPid = new Map<number, string>()
+
+// Noise: a daemon or small app doing nothing. Shown again the moment it does something.
+function quiet(app: AppUsage) {
+  return (
+    !app.model &&
+    app.cpu < (app.system ? 5 : 1) &&
+    app.gpu < 0.02 &&
+    app.memory < (app.system ? 1024 ** 3 : 256 * 1024 ** 2)
+  )
+}
+
+function quitWorthy(app: AppUsage) {
+  return !app.model && !app.system && app.memory >= 2 * 1024 ** 3
+}
+
+export { appOfPid, bundleOf, processArgs, quiet, quitWorthy, sampleProcesses, scriptOf }

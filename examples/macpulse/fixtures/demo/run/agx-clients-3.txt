@@ -1,0 +1,21 @@
++-o AGXAcceleratorG16X  <class AGXAcceleratorG16X>
+  +-o AGXDeviceUserClient  <class AGXDeviceUserClient, id 0x100000899, !registered, !matched, active, busy 0, retain 6>
+      {
+        "AppUsage" = ({"API"="Metal","accumulatedGPUTime"=904440000000})
+        "IOUserClientCreator" = "pid 2201, llama-server"
+      }
+  +-o AGXDeviceUserClient  <class AGXDeviceUserClient, id 0x100000c8b, !registered, !matched, active, busy 0, retain 6>
+      {
+        "AppUsage" = ({"API"="Metal","accumulatedGPUTime"=52450000000})
+        "IOUserClientCreator" = "pid 3211, Northwind Browser Helper (GPU)"
+      }
+  +-o AGXDeviceUserClient  <class AGXDeviceUserClient, id 0x100000191, !registered, !matched, active, busy 0, retain 6>
+      {
+        "AppUsage" = ({"API"="Metal","accumulatedGPUTime"=310180000000})
+        "IOUserClientCreator" = "pid 401, WindowServer"
+      }
+  +-o AGXDeviceUserClient  <class AGXDeviceUserClient, id 0x1000005f0, !registered, !matched, active, busy 0, retain 6>
+      {
+        "AppUsage" = ({"API"="Metal","accumulatedGPUTime"=1012000000})
+        "IOUserClientCreator" = "pid 1520, com.apple.Virtualization.VirtualMachine"
+      }

@@ -1,0 +1,144 @@
+import { now } from "../../core/clock.ts"
+import { json } from "../../core/format.ts"
+import { readSecret, request, runSecret } from "../../core/io.ts"
+import { mac } from "../../core/state.ts"
+import { type EngineAdapter, installed, type LocalModel, models, newModel } from "./model.ts"
+
+// oMLX: its server renames itself `omlx-server`, so its arguments name no model. It says what it has
+// loaded at /v1/models/status, on the host and port in its settings, to whoever has its API key.
+const omlx = { pid: 0, uptime: 0, cpu: 0, rss: 0 }
+
+const OMLX_SETTINGS = `${mac.home}/.omlx/settings.json`
+
+// oMLX's own settings hold its key. A keychain item can hold it instead, named by
+// MACPULSE_OMLX_KEYCHAIN. Read once, again on a 401.
+const OMLX_KEYCHAIN = process.env.MACPULSE_OMLX_KEYCHAIN ?? ""
+
+let omlxKey: string | undefined
+
+// What the server process is doing, given to each model it holds.
+function fromOmlx(model: LocalModel, endpoint: string, locked: boolean) {
+  model.pid = omlx.pid
+  model.uptime = omlx.uptime
+  model.cpu = omlx.cpu
+  model.rss = omlx.rss
+  model.endpoint = endpoint
+  model.locked = locked
+  model.seen = true
+}
+
+interface OmlxSettings {
+  server?: { host?: string; port?: number }
+  auth?: { api_key?: string }
+}
+
+function omlxSettings() {
+  try {
+    return json<OmlxSettings>(readSecret(OMLX_SETTINGS)) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+function omlxEndpoint(settings: OmlxSettings | undefined) {
+  const server = settings?.server
+  const host = !server?.host || server.host === "0.0.0.0" ? "127.0.0.1" : server.host
+  return `http://${host}:${server?.port || 8000}`
+}
+
+async function omlxApiKey(settings: OmlxSettings | undefined) {
+  if (omlxKey === undefined) {
+    const stored = OMLX_KEYCHAIN
+      ? await runSecret("security", ["find-generic-password", "-s", OMLX_KEYCHAIN, "-w"])
+      : ""
+    omlxKey = settings?.auth?.api_key || stored.trim() || ""
+  }
+  return omlxKey
+}
+
+// Asked with fetch, not curl, so the key never sits in a process's arguments for `ps` to show.
+async function omlxGet(url: string, key: string) {
+  const reply = await request(url, { headers: key ? { authorization: `Bearer ${key}` } : {} })
+  if (reply.status === 401 || reply.status === 403) {
+    omlxKey = undefined
+  }
+  return reply.body
+}
+
+async function sampleOmlx() {
+  const settings = omlxSettings()
+  const endpoint = omlxEndpoint(settings)
+  const key = await omlxApiKey(settings)
+  const status = json<{
+    model_count?: number
+    models?: {
+      id: string
+      model_path?: string
+      loaded?: boolean
+      is_loading?: boolean
+      estimated_size?: number
+      actual_size?: number | null
+      engine_type?: string
+      model_type?: string
+      config_model_type?: string
+      model_context_length?: number
+      max_context_window?: number
+      pinned?: boolean
+      last_access?: number | null
+    }[]
+  }>(await omlxGet(`${endpoint}/v1/models/status`, key))
+  if (!status?.models) {
+    // Up but not answering, or wanting the API key: it's running, just not saying what.
+    const model = models.get("omlx:") ?? newModel("omlx:", "MLX", "oMLX", "oMLX server")
+    models.set(model.id, model)
+    fromOmlx(model, endpoint, true)
+    return
+  }
+  if (status.model_count !== undefined) {
+    installed.set("oMLX", status.model_count)
+  }
+  for (const loaded of status.models) {
+    if (!loaded.loaded && !loaded.is_loading) {
+      continue
+    }
+    const id = `omlx:${loaded.id}`
+    const model = models.get(id) ?? newModel(id, "MLX", "oMLX", loaded.id)
+    models.set(id, model)
+    fromOmlx(model, endpoint, false)
+    model.path = loaded.model_path ?? ""
+    model.size = loaded.actual_size || loaded.estimated_size || 0
+    model.ctx = loaded.max_context_window ?? 0
+    model.maxCtx = loaded.model_context_length ?? 0
+    model.vision = loaded.engine_type === "vlm" || loaded.model_type === "vlm"
+    model.quant = loaded.id.match(/(?:^|-)(o?Q\d\w*|\d+bit|bf16|fp16|f16)(?:-|$)/i)?.[1] ?? ""
+    model.params =
+      loaded.id.match(/(?:^|-)(\d+(?:\.\d+)?B(?:-A\d+(?:\.\d+)?B)?)(?:-|$)/i)?.[1] ?? ""
+    model.kind = loaded.engine_type === "embedding" ? "embeddings" : ""
+    model.status = loaded.is_loading ? "loading" : model.cpu > 15 ? "busy" : "idle"
+    if (model.status === "busy") {
+      model.activeAt = now()
+    }
+    model.notes = [
+      loaded.config_model_type ? `arch ${loaded.config_model_type}` : "",
+      loaded.pinned ? "pinned" : "",
+    ].filter(Boolean)
+  }
+}
+
+/** oMLX's models, on the host and port in its settings, with its API key. */
+const omlxAdapter: EngineAdapter = {
+  name: "oMLX",
+  serves: (model) => model.id.startsWith("omlx:") && model.id !== "omlx:",
+  api: (model) => (model.endpoint ? `${model.endpoint}/v1` : ""),
+  requestName: (model) => model.id.slice("omlx:".length),
+  headers: async () => {
+    const key = await omlxApiKey(omlxSettings())
+    const headers: Record<string, string> = {}
+    if (key) {
+      headers.authorization = `Bearer ${key}`
+    }
+    return headers
+  },
+}
+
+export { omlx, omlxAdapter, sampleOmlx }

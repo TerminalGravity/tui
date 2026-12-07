@@ -1,0 +1,1 @@
+{"id": "chatcmpl-demo", "object": "chat.completion", "model": "demo-coder-14b-Q4_K_M", "choices": [{"index": 0, "message": {"role": "assistant", "content": "4"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 14, "completion_tokens": 1, "total_tokens": 15}, "timings": {"prompt_per_second": 1900.5, "predicted_per_second": 41.8}}

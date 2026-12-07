@@ -1,0 +1,38 @@
+import { type Frame, type Rect, rgb, text } from "../../../packages/tui/src/index.ts"
+import { localTime, now } from "../core/clock.ts"
+import { duration, pad } from "../core/format.ts"
+import { info } from "../core/state.ts"
+import { GREEN, MUTED, TEXT } from "../core/theme.ts"
+
+function drawHeader(frame: Frame, rect: Rect) {
+  const pulse = 0.5 + 0.5 * Math.sin(frame.time / 300)
+  const dot = rgb(0.2 + pulse * 0.8, 0.3 + pulse * 0.3, 0.6 + pulse * 0.4)
+  let x = text(frame, rect.x + 1, rect.y, "◉", { fg: dot }, rect)
+  x = text(frame, x + 1, rect.y, "macpulse", { fg: TEXT, bold: true }, rect)
+  const parts = [
+    info.host,
+    info.model,
+    info.chip,
+    info.macos ? `macOS ${info.macos} (${info.build})` : "",
+  ].filter(Boolean)
+  x = text(frame, x + 2, rect.y, parts.join(" · "), { fg: MUTED }, rect)
+  const time = now()
+  const uptime = `up ${duration(time / 1000 - info.boot)}`
+  const local = localTime(time)
+  const hhmmss = `${pad(local.hours)}:${pad(local.minutes)}:${pad(local.seconds)}`
+  const right = `${uptime}  ${hhmmss} `
+  if (rect.columns - right.length > x + 2) {
+    const y = rect.y
+    text(frame, rect.x + rect.columns - right.length, y, uptime, { fg: GREEN }, rect)
+    text(
+      frame,
+      rect.x + rect.columns - hhmmss.length - 1,
+      y,
+      hhmmss,
+      { fg: TEXT, bold: true },
+      rect,
+    )
+  }
+}
+
+export { drawHeader }

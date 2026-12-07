@@ -1,0 +1,2 @@
+/eval-batch 2026-03-14T13:05:12.345678901Z PATH=/usr/local/sbin:/usr/local/bin:/usr/bin API_BASE=http://host.docker.internal:8888/v1 SUITE=reasoning-v2 
+/eval-slow 2026-03-14T12:30:04.000000000Z PATH=/usr/local/sbin:/usr/local/bin:/usr/bin API_BASE=http://host.docker.internal:8889/v1 SUITE=long-context 
