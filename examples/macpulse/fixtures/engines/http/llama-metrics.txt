@@ -1,0 +1,2 @@
+llamacpp:tokens_predicted_total 1200
+llamacpp:prompt_tokens_total 5400

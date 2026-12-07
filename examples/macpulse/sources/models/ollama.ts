@@ -1,8 +1,8 @@
 import { now } from "../../core/clock.ts"
 import { FIXTURE } from "../../core/fixture.ts"
 import { bytes, compactDuration, json } from "../../core/format.ts"
-import { run } from "../../core/io.ts"
-import { type EngineAdapter, models, newModel } from "./model.ts"
+import { act, run, told } from "../../core/io.ts"
+import { type EngineAdapter, type LocalModel, models, newModel } from "./model.ts"
 
 const OLLAMA = `http://${((FIXTURE ? "" : process.env.OLLAMA_HOST) || "127.0.0.1:11434").replace(/^https?:\/\//, "")}`
 
@@ -80,6 +80,36 @@ async function sampleOllama() {
   }
 }
 
+// keep_alive 0 tells Ollama to let the model go now. Whether it worked is in its reply: an error
+// is said in the body.
+async function ollamaUnload(model: LocalModel) {
+  const body = JSON.stringify({ model: model.name, keep_alive: 0 })
+  const post = (endpoint: string) =>
+    act({
+      what: `unload ${model.name}`,
+      kind: "request",
+      method: "POST",
+      url: `${OLLAMA}/api/${endpoint}`,
+      headers: { "content-type": "application/json" },
+      body,
+    })
+  let done = await post("generate")
+  // An embedding model can't generate: it's let go through the endpoint it serves.
+  if (done.mode === "real" && (!done.ok || done.out.includes('"error"'))) {
+    done = await post("embed")
+  }
+  const ok = done.ok && !done.out.includes('"error"')
+  return {
+    ok,
+    mode: done.mode,
+    text: told(
+      done.mode,
+      ok ? `unloaded ${model.name}` : `Ollama didn't unload ${model.name}`,
+      `unload ${model.name}`,
+    ),
+  }
+}
+
 /** Ollama's own models, even one that runs in a llama-server of its own: Ollama is asked. */
 const ollamaAdapter: EngineAdapter = {
   name: "Ollama",
@@ -87,6 +117,11 @@ const ollamaAdapter: EngineAdapter = {
   api: () => `${OLLAMA}/v1`,
   requestName: (model) => model.name,
   headers: () => Promise.resolve({}),
+  unload: {
+    label: "Unload",
+    note: () => "Ollama frees it; it loads again on the next request",
+    run: ollamaUnload,
+  },
 }
 
 export { OLLAMA, ollamaAdapter, sampleOllama }

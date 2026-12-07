@@ -1,3 +1,5 @@
+import { act, type ActMode, told } from "../../core/io.ts"
+
 // Local models: whatever is loaded in llama.cpp, Ollama, LM Studio, oMLX or MLX, and what each one
 // says about itself. Each engine has a file of its own here; discover.ts finds them.
 
@@ -163,6 +165,50 @@ interface EngineAdapter {
   requestName: (model: LocalModel) => string
   /** The headers that carry its key, when it wants one. A key never goes in a URL or arguments. */
   headers: (model: LocalModel) => Promise<Record<string, string>>
+  /** How to let a model go, when the engine has a way; without one, it can't be unloaded. */
+  unload?: Unloading
+}
+
+/** What letting a model go did: whether it worked, and in words. */
+interface Unloaded {
+  ok: boolean
+  mode: ActMode
+  text: string
+}
+
+/** One engine's way to let a model go. Every one acts through act(), so a fixture records it. */
+interface Unloading {
+  /** What it's called: Unload, or Stop server. */
+  label: string
+  /** What it will do, said before asking; "" when this model can't be let go this way. */
+  note: (model: LocalModel) => string
+  run: (model: LocalModel) => Promise<Unloaded>
+}
+
+/** Stops a model's own server with SIGTERM: for a server that holds one model and nothing else. */
+const stopServer: Unloading = {
+  label: "Stop server",
+  note: (model) =>
+    model.pid
+      ? `ends pid ${model.pid}${model.owner === model.engine ? "" : `; ${model.owner} may start it again`}`
+      : "",
+  run: async (model) => {
+    const done = await act({
+      what: `stop ${model.name}'s server`,
+      kind: "signal",
+      pid: model.pid,
+      signal: "SIGTERM",
+    })
+    return {
+      ok: done.ok,
+      mode: done.mode,
+      text: told(
+        done.mode,
+        done.ok ? `stopped ${model.name}'s server` : `not allowed to stop pid ${model.pid}`,
+        `stop ${model.name}'s server (pid ${model.pid})`,
+      ),
+    }
+  },
 }
 
 export {
@@ -176,4 +222,7 @@ export {
   pick,
   shards,
   shortOwner,
+  stopServer,
+  type Unloaded,
+  type Unloading,
 }

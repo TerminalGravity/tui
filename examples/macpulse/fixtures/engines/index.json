@@ -1,0 +1,47 @@
+{
+  "clock": "2026-04-20T10:00:00Z",
+  "utcOffset": 0,
+  "pid": 6100,
+  "host": {
+    "hostname": "lab-mini.local",
+    "home": "/Users/demo",
+    "chip": "Apple M4 Pro",
+    "memory": 38654705664,
+    "uptime": 10800,
+    "loadavg": [3.2, 2.9, 2.5],
+    "cores": [0.2, 0.15, 0.3, 0.25, 0.1, 0.1, 0.05, 0.05, 0.1, 0.2, 0.15, 0.1]
+  },
+  "run": {
+    "vm_stat": "run/vm_stat.txt",
+    "sysctl -n vm.swapusage": "run/swapusage.txt",
+    "sysctl -n kern.memorystatus_vm_pressure_level": "run/pressure.txt",
+    "df -k /System/Volumes/Data": "run/df.txt",
+    "ps -Ao pid=,ppid=,pcpu=,rss=,comm=": "run/ps-comm.txt",
+    "ps -Ao pid=,etime=,pcpu=,rss=,args=": "run/ps-args.txt",
+    "top -l 1 -stats pid,mem,power": "run/top.txt",
+    "curl -s -m 1 http://127.0.0.1:8090/props": "run/llama-props.txt",
+    "curl -s -m 1 http://127.0.0.1:11434/api/ps": "run/ollama-ps.txt",
+    "curl -s -m 2 http://127.0.0.1:11434/api/show -d {\"model\":\"demo-chat:1b\"}": "run/ollama-show.txt",
+    "/Users/demo/.lmstudio/bin/lms ps --json": "run/lms-ps.txt",
+    "security find-generic-password -s demo-omlx -w": "run/omlx-keychain.txt",
+    "sw_vers -productVersion": "run/sw_vers-version.txt",
+    "sw_vers -buildVersion": "run/sw_vers-build.txt",
+    "sysctl -n hw.model": "run/hw-model.txt",
+    "stat -L -f %z /Users/demo/models/demo-tiny-1b-Q8_0.gguf": "run/stat-gguf.txt"
+  },
+  "http": {
+    "GET http://127.0.0.1:8090/slots": {
+      "body": "http/llama-slots.txt"
+    },
+    "GET http://127.0.0.1:8090/metrics": {
+      "body": "http/llama-metrics.txt"
+    },
+    "GET http://127.0.0.1:8000/v1/models/status": {
+      "auth": "Bearer demo-omlx-key-not-a-secret",
+      "body": "http/omlx-status.txt"
+    }
+  },
+  "files": {
+    "/Users/demo/.omlx/settings.json": "files/omlx-settings.json"
+  }
+}

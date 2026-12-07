@@ -2,23 +2,54 @@
 
 macpulse is a live system monitor for Macs running local models. `examples/macpulse.ts` is its entry, because examples are found as top-level files; the code is in this folder.
 
-Run it with `node examples/macpulse.ts`, or build it with `pnpm exec scriptc build examples/macpulse.ts -o build/macpulse`.
+Run it with `node examples/macpulse.ts`, or build it with `pnpm exec scriptc build examples/macpulse.ts -o build/mp` and run `mp`.
+
+## Commands
+
+- `mp`: asks what you'd like to do: open the dashboard, free up memory, a quick status, or manage local models.
+- `mp top`, `mp dashboard`: the live dashboard, full screen.
+- `mp status`: one look at CPU, GPU, memory, power, disk, the loaded models and the apps holding the most memory, then exits. Each model lists who is connected to it, and each job working it shows its progress, time left or stall.
+- `mp status --json`: the same, as JSON.
+- `mp free`: lists the apps holding the most memory, quits the ones you check once you confirm, then reads memory again.
+- `mp models`: picks a loaded model, then shows its details or unloads it once you confirm.
+- `mp help`, `--help`, `-h`: prints the usage.
+
+`--dry-run`, with `free`, `models` or `mp` alone, says what would be quit or unloaded and does nothing. An unknown command prints the usage and exits 2. A cancelled question exits 130.
+
+`free` never offers macOS's own processes, or what macpulse runs inside: its shell, its terminal, an agent's session. It asks an .app to quit as the Dock would, so it can save its work first, and sends SIGTERM to anything else.
+
+With no command and `MACPULSE_SNAPSHOT` set, `mp` draws the dashboard as before. `MP_PRESS` presses keys instead of reading the terminal, like `MP_PRESS="down down enter"` for the quick status, and prints what each question left behind. With `MP_PRESS`, choosing the dashboard prints one screen.
+
+### `mp status --json`
+
+Numbers are in bytes and seconds, and shares go from 0 to 1. Fields are only ever added, never renamed or removed.
+
+- `host`, `model`, `chip`, `macos`, `uptime`
+- `cpu`: `usage`, `cores`, `load` (the 1, 5 and 15 minute load averages)
+- `gpu`: `usage`, `memory`, `limit` (what Metal lets the GPU wire)
+- `memory`: `total`, `used`, `free`, `paging` (bytes a second written out now), `swap`
+- `power`: `battery` (a share, or `null` without one), `external`, `charging`
+- `disk`: `total`, `free`
+- `models`, biggest first: `name`, `owner`, `engine`, `memory`, `status`, `pid` (or `null`), `locked`, `clients` (`name` and `connections`, busiest first), and `jobs`: `name`, `by` (the app that started the container), `done`, `total`, `left` (seconds, or `null` without a total), `stalled` (seconds silent past its usual wait, 0 when it isn't), `results` (the results file's name, or `""`)
+- `apps`: the ten holding the most memory, models apart: `name`, `memory`, `cpu`, `gpu`, `processes`
+- `warnings`: what the dashboard's warning banner would say
 
 ## How data flows
 
 Sources sample the Mac and write what they find into shared state. Panels read that state when the frame is drawn and never sample anything themselves.
 
-1. `app.ts` starts every source with `every()` from `core/scheduler.ts`, each on its own interval, and two long-running streams: `top` for memory footprints and a Swift loop for fans and temperatures.
-2. Each source reaches the outside world only through `core/io.ts` (commands, HTTP, streams and files), `core/clock.ts` (the time) and `core/host.ts` (what Node's `os` module reports).
-3. Sources write into `core/state.ts` (`info`, `state`) and into their own records: `models` in `sources/models/model.ts`, `jobs` in `sources/tracing/jobs.ts`, and the speed history in `sources/speed.ts`.
-4. `ui/view.ts` lays out the screen and calls one draw function per panel. Keys in `ui/keys.ts` pause sampling, change the sort order or pick the model shown.
+1. `examples/macpulse.ts` routes the command. `app.ts` holds `dashboard()`, and `sampleOnce()`, which takes one reading for a command that prints and exits.
+2. For the dashboard, `app.ts` starts every source with `every()` from `core/scheduler.ts`, each on its own interval, and two long-running streams: `top` for memory footprints and a Swift loop for fans and temperatures.
+3. Each source reaches the outside world only through `core/io.ts` (commands, HTTP, streams, files and actions), `core/clock.ts` (the time) and `core/host.ts` (what Node's `os` module reports).
+4. Sources write into `core/state.ts` (`info`, `state`) and into their own records: `models` in `sources/models/model.ts`, `jobs` in `sources/tracing/jobs.ts`, and the speed history in `sources/speed.ts`.
+5. `ui/view.ts` lays out the screen and calls one draw function per panel. Keys in `ui/keys.ts` pause sampling, change the sort order or pick the model shown.
 
 ## Module map
 
 `core/` holds what every other file uses:
 
 - `fixture.ts` loads a fixture's `index.json`, replays its answers and records new ones.
-- `io.ts` runs commands, sends HTTP requests, follows streams and reads or writes files.
+- `io.ts` runs commands, sends HTTP requests, follows streams and reads or writes files. `act()` is the one way to change the Mac: quitting an app, signalling a process, or asking an engine to unload.
 - `clock.ts` gives the time and local dates, from the wall or from a fixture.
 - `host.ts` gives the host's name, home folder, chip, memory, uptime, load and CPU times.
 - `scheduler.ts` runs samplers on intervals; in a fixture, `advance()` steps them.
@@ -29,6 +60,7 @@ Sources sample the Mac and write what they find into shared state. Panels read t
 `sources/` samples the Mac:
 
 - `system/` reads the CPU, GPU, memory, network, power, disk, sensors, per-process footprints and the machine's own description.
+- `quit.ts` decides which apps may be quit and quits them through `act()`.
 - `processes.ts` groups processes into apps, counts each app's CPU, GPU and memory, and names Docker's VM.
 - `docker.ts` counts restarting and recently failed containers, asking Docker only while Docker Desktop runs.
 - `models/model.ts` defines `LocalModel`, the record every engine fills in, and `EngineAdapter`.
@@ -50,6 +82,14 @@ Sources sample the Mac and write what they find into shared state. Panels read t
 - `cpu.ts`, `gpu.ts`, `memory.ts`, `power.ts`, `thermals.ts`, `network.ts`, `apps.ts`, `models.ts`, `cloud.ts` and `aura.ts` each draw one panel.
 - `trouble.ts` draws the warning banner, `header.ts` the top line and `footer.ts` the key hints.
 - `facts.ts` works out the facts the aura panel shows, and `keys.ts` handles keys.
+
+`cli/` holds the commands:
+
+- `menu.ts` asks what to do and runs it.
+- `prompts.ts` draws the questions under the cursor: pick one, check some, and yes or no. It reads `MP_PRESS`.
+- `status.ts` prints one look at the Mac, or its JSON.
+- `free.ts` asks which apps to quit, and quits them.
+- `models.ts` shows a model's details, or unloads it.
 
 ## Run with a fixture
 
@@ -81,6 +121,24 @@ A `run` output or an HTTP `body` can be a list of files. They answer in turn, an
 
 Set `MACPULSE_FIXTURE_MISSES=1` to print, once each, every key the fixture has no answer for. A missing answer reads as an empty output, as if the command failed.
 
+### Side effects in a fixture
+
+Quitting an app, signalling a process and asking an engine to unload all go through `act()` in `core/io.ts`. In a fixture, under `--dry-run`, or with `MACPULSE_SNAPSHOT` set, `act()` does nothing: it keeps a record of the action in `effects.recorded`, and with `MACPULSE_ACTIONS=<file>` appends it to that file as one JSON line, like:
+
+```json
+{
+  "what": "stop demo-tiny-1b's server",
+  "kind": "signal",
+  "pid": 101,
+  "signal": "SIGTERM",
+  "mode": "fixture"
+}
+```
+
+A request's record names its headers without their values, so a key never lands in one. The output says what didn't happen: `would quit Sketchpad` under `--dry-run`, and `recorded, not run: quit Sketchpad` in a fixture. `packages/tui/test/macpulse-cli.test.ts` runs every command against the fixtures and checks these records.
+
+The `engines` fixture has one model in each engine, and macpulse running inside a terminal app that `mp free` must not offer to quit. Its oMLX models answer only with the key from `MACPULSE_OMLX_KEYCHAIN=demo-omlx`; without it, oMLX's models are locked, which is how the tests see a model that can't be unloaded.
+
 ## Record a fixture
 
 `MACPULSE_RECORD=<dir>` runs macpulse against the real Mac and also writes what it saw into `<dir>`, in the fixture format. It keeps up to eight answers per key and 256 KB of each stream. It never records the keys macpulse reads, from a model server's key file or from the keychain, and it doesn't record the cloud session logs.
@@ -106,6 +164,8 @@ A recording holds your process list, command lines, user name, home folder, host
 - `chat(model, messages, options)` sends one chat request and returns the reply, its token counts, its wall time and its output speed.
 - `statsOf(model)` returns the model's status, live speed, server counters and its speed history on this Mac.
 
-Keys only ever travel in request headers, never in a URL or a process's arguments, where `ps` would show them. A new engine needs a sampler in its own file under `sources/models/`, a call from `discover.ts`, and an `EngineAdapter` listed in `access.ts`.
+- `unloadingOf(model)` says how a model can be let go, or why it can't, and `unload(model)` does it through its adapter's optional `unload`: Ollama with `keep_alive: 0`, LM Studio with `lms unload`, oMLX with its documented `POST /v1/models/{id}/unload`, and a llama.cpp or MLX server with SIGTERM to the model's own server. Unsloth Studio's training runs, and a model macpulse can't tell how to reach, can't be unloaded.
+
+Keys only ever travel in request headers, never in a URL or a process's arguments, where `ps` would show them. A new engine needs a sampler in its own file under `sources/models/`, a call from `discover.ts`, and an `EngineAdapter` listed in `access.ts`, with an `unload` when the engine has a way to let a model go.
 
 A harness would live in its own folder, for example `sources/harness/`, and record its runs apart from `speed.ts`, which only keeps what macpulse sees models do. The demo fixture answers a chat request for both of its models, so a harness can be tested the same way as the screen.

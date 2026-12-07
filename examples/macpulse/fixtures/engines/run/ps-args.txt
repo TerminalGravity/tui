@@ -1,0 +1,13 @@
+    0  03:00:00   3.0     20480 kernel_task
+    1  03:00:00   0.2     14000 /sbin/launchd
+  400  03:00:00   2.0    900000 /Applications/Termy.app/Contents/MacOS/Termy
+ 6100     00:01   4.0     80000 node examples/macpulse.ts
+  500  02:10:00  12.0   3000000 /Applications/Northwind Browser.app/Contents/MacOS/Northwind Browser
+  600  01:00:00   1.0   1200000 /Applications/Sketchpad.app/Contents/MacOS/Sketchpad
+  700  00:40:00   0.5    600000 /Users/demo/.local/bin/render-farm --queue nightly
+  101  02:00:00   0.3   1100000 /opt/demo/bin/llama-server --model /Users/demo/models/demo-tiny-1b-Q8_0.gguf --port 8090
+  102  01:30:00   0.2   2200000 /Users/demo/.venvs/mlx/bin/python3.12 -m mlx_lm.server --model /Users/demo/models/demo-mlx-3b-4bit --port 8091
+  103  03:00:00   1.0   5000000 /Applications/oMLX.app/Contents/MacOS/omlx-server
+  104  03:00:00   0.5    400000 /Applications/LM Studio.app/Contents/MacOS/LM Studio
+  105  03:00:00   0.5   3000000 /Users/demo/.lmstudio/.internal/utils/node
+  106  03:00:00   0.1     80000 /usr/local/bin/ollama serve

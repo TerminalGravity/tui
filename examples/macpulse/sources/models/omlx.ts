@@ -1,6 +1,6 @@
 import { now } from "../../core/clock.ts"
 import { json } from "../../core/format.ts"
-import { readSecret, request, runSecret } from "../../core/io.ts"
+import { act, readSecret, request, runSecret, told } from "../../core/io.ts"
 import { mac } from "../../core/state.ts"
 import { type EngineAdapter, installed, type LocalModel, models, newModel } from "./model.ts"
 
@@ -125,6 +125,39 @@ async function sampleOmlx() {
   }
 }
 
+// oMLX's documented unload (docs/admin-api.md): POST /v1/models/{id}/unload, with its API key as
+// a bearer token, never in the URL. 202 means it unloads once its running requests are aborted.
+async function omlxUnload(model: LocalModel) {
+  const key = await omlxApiKey(omlxSettings())
+  const name = model.id.slice("omlx:".length)
+  const done = await act({
+    what: `unload ${model.name}`,
+    kind: "request",
+    method: "POST",
+    url: `${model.endpoint}/v1/models/${encodeURIComponent(name)}/unload`,
+    headers: key ? { authorization: `Bearer ${key}` } : {},
+  })
+  const refused = done.status === 401 || done.status === 403
+  if (refused) {
+    omlxKey = undefined
+  }
+  return {
+    ok: done.ok,
+    mode: done.mode,
+    text: told(
+      done.mode,
+      done.status === 202
+        ? `oMLX is unloading ${model.name} once its requests stop`
+        : done.ok
+          ? `unloaded ${model.name}`
+          : refused
+            ? `oMLX refused the key, so ${model.name} is still loaded`
+            : `oMLX didn't unload ${model.name}`,
+      `unload ${model.name}`,
+    ),
+  }
+}
+
 /** oMLX's models, on the host and port in its settings, with its API key. */
 const omlxAdapter: EngineAdapter = {
   name: "oMLX",
@@ -139,6 +172,7 @@ const omlxAdapter: EngineAdapter = {
     }
     return headers
   },
+  unload: { label: "Unload", note: () => "oMLX frees it", run: omlxUnload },
 }
 
 export { omlx, omlxAdapter, sampleOmlx }

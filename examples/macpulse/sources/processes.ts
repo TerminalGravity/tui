@@ -154,6 +154,10 @@ async function sampleProcesses() {
     }
   }
   state.processCount = rows.size
+  parents.clear()
+  for (const [pid, row] of rows) {
+    parents.set(pid, row.ppid)
+  }
 
   // Which processes hold a model. LM Studio runs its models inside its own node worker, so the
   // big one under ~/.lmstudio is them.
@@ -233,9 +237,17 @@ async function sampleProcesses() {
       power: 0,
       model: group.model,
       system: !group.model && isSystem(row.path, group.name),
+      pids: [],
+      bundle: "",
     }
     const footprint = footprints.get(pid)
     appOfPid.set(pid, group.name)
+    // The outermost .app of a process named for its own bundle is what the Dock would quit.
+    const outer = row.path.indexOf(".app/")
+    if (!app.bundle && outer > 0 && appName(bundleOf(row.path)) === app.name) {
+      app.bundle = row.path.slice(0, outer + 4)
+    }
+    app.pids.push(pid)
     app.count++
     app.cpu += row.cpu
     // A model's weights are mapped from disk and wired for Metal, which the footprint leaves out.
@@ -265,6 +277,9 @@ async function sampleProcesses() {
   state.procs = [...apps.values()]
 }
 
+// Each process's parent, from the last process sample.
+const parents = new Map<number, number>()
+
 // The app each process was counted under, as the apps panel names it.
 const appOfPid = new Map<number, string>()
 
@@ -285,4 +300,14 @@ function quitWorthy(app: AppUsage) {
   return !app.model && !app.system && app.memory >= 2 * 1024 ** 3
 }
 
-export { appOfPid, bundleOf, docker, processArgs, quiet, quitWorthy, sampleProcesses, scriptOf }
+export {
+  appOfPid,
+  bundleOf,
+  docker,
+  parents,
+  processArgs,
+  quiet,
+  quitWorthy,
+  sampleProcesses,
+  scriptOf,
+}

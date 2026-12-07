@@ -43,4 +43,4 @@ function watchFootprints() {
   })
 }
 
-export { footprints, watchFootprints }
+export { footprints, readFootprints, watchFootprints }

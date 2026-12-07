@@ -38,6 +38,7 @@
     "notifyutil -g com.apple.system.thermalpressurelevel": "run/thermal.txt",
     "ps -Ao pid=,ppid=,pcpu=,rss=,comm=": "run/ps-comm.txt",
     "ps -Ao pid=,etime=,pcpu=,rss=,args=": "run/ps-args.txt",
+    "top -l 1 -stats pid,mem,power": "stream/top.txt",
     "ioreg -r -c AGXDeviceUserClient -l": [
       "run/agx-clients-0.txt",
       "run/agx-clients-1.txt",

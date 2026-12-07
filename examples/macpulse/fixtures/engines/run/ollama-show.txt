@@ -1,0 +1,2 @@
+{"modelfile": "FROM /Users/demo/.ollama/models/blobs/sha256-demo1b
+", "model_info": {"llama.context_length": 131072}}

@@ -1,0 +1,1 @@
+{"models": [{"name": "demo-chat:1b", "model": "demo-chat:1b", "size": 1300000000, "size_vram": 1300000000, "expires_at": "2026-04-20T10:04:00Z", "context_length": 4096, "details": {"quantization_level": "Q4_K_M", "parameter_size": "1.2B", "family": "llama"}}]}

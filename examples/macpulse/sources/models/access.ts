@@ -1,12 +1,12 @@
 import { now } from "../../core/clock.ts"
 import { json } from "../../core/format.ts"
-import { request } from "../../core/io.ts"
+import { actMode, request } from "../../core/io.ts"
 import { speedKey, speeds, speedStats } from "../speed.ts"
 import { sampleModels } from "./discover.ts"
 import { llamaAdapter } from "./llama.ts"
 import { lmStudioAdapter } from "./lmstudio.ts"
 import { mlxAdapter } from "./mlx.ts"
-import { type EngineAdapter, type LocalModel, models } from "./model.ts"
+import { type EngineAdapter, type LocalModel, models, type Unloaded } from "./model.ts"
 import { ollamaAdapter } from "./ollama.ts"
 import { omlxAdapter } from "./omlx.ts"
 import { statusOf } from "./status.ts"
@@ -152,6 +152,39 @@ function statsOf(model: LocalModel) {
   }
 }
 
+/**
+ * How a model can be let go: its adapter's way, with what it will do in words, or a `reason` it
+ * can't be, like an engine with no way to unload or a server macpulse can't tell how to stop.
+ */
+function unloadingOf(model: LocalModel) {
+  const adapter = adapterOf(model)
+  const way = adapter?.unload
+  const note = way?.note(model) ?? ""
+  const reason = !adapter
+    ? `macpulse can't tell what serves ${model.name}, so it can't unload it`
+    : !way
+      ? `${adapter.name} has no way to unload ${model.name}`
+      : !note
+        ? `${model.name} has no server of its own to stop`
+        : ""
+  return { label: way?.label ?? "Unload", note, reason }
+}
+
+/**
+ * Lets a model go through its engine: Ollama's keep_alive 0, LM Studio's `lms unload`, oMLX's
+ * unload request, or SIGTERM to a llama.cpp or MLX model's own server. In a fixture or a dry run
+ * nothing happens and the action is recorded. A model that can't be unloaded says why.
+ */
+async function unload(model: LocalModel) {
+  const way = adapterOf(model)?.unload
+  const reason = unloadingOf(model).reason
+  if (!way || reason) {
+    const refused: Unloaded = { ok: false, mode: actMode(), text: reason }
+    return refused
+  }
+  return way.run(model)
+}
+
 export {
   accessOf,
   adapterOf,
@@ -161,4 +194,6 @@ export {
   discoverModels,
   listModels,
   statsOf,
+  unload,
+  unloadingOf,
 }

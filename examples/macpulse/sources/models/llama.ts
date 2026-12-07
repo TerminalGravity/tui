@@ -11,6 +11,7 @@ import {
   newModel,
   ownerOf,
   shards,
+  stopServer,
 } from "./model.ts"
 
 const llamaKeys = new Map<string, string>()
@@ -194,6 +195,7 @@ const llamaAdapter: EngineAdapter = {
   api: (model) => (model.endpoint ? `${model.endpoint}/v1` : ""),
   requestName: (model) => model.name,
   headers: (model) => Promise.resolve(llamaHeaders(model)),
+  unload: stopServer,
 }
 
 export { llamaAdapter, openLlama, pollLlama }

@@ -50,6 +50,9 @@ function callerName(pid: number, server: string) {
   return !owner || owner === "WebKit" ? app : owner === server ? `${owner} window` : owner
 }
 
+// The containers being read, which the clients sampler leaves to finish on their own.
+const reading = { containers: Promise.resolve() }
+
 // Who is talking to each model: the processes with a connection open to its port. When that's an
 // app's own server, like Unsloth Studio's, the requests come from whoever talks to that server.
 // A container's requests arrive through Docker's process, so the container is found by the port
@@ -126,8 +129,13 @@ async function sampleClients() {
     }
   }
   if (docker && now() - containers.at > 5000) {
-    void sampleContainers()
+    reading.containers = sampleContainers()
   }
+}
+
+/** Waits for the containers the last clients sample started reading, for a one-shot report. */
+function containersRead() {
+  return reading.containers
 }
 
 /** Who uses a model, jobs first, then busiest: "eval (Bench) via Studio ×2, Notes". */
@@ -139,4 +147,4 @@ function clientsOf(model: LocalModel, most = Infinity) {
     .join(", ")
 }
 
-export { clientsOf, sampleClients }
+export { clientsOf, containersRead, sampleClients }

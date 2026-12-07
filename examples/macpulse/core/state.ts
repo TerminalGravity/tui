@@ -102,6 +102,10 @@ interface AppUsage {
   /** The models these processes serve, when they're a model's. */
   model: string
   system: boolean
+  /** Its processes' ids. */
+  pids: number[]
+  /** The .app it runs from, to ask it to quit as the Dock does; "" when it isn't one. */
+  bundle: string
 }
 
 export { type AppUsage, info, mac, pushHistory, recent, shown, state }
