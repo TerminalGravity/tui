@@ -726,6 +726,7 @@ async function sampleProcesses() {
   }
 
   const apps = new Map<string, AppUsage>()
+  appOfPid.clear()
   for (const [pid, row] of rows) {
     const group = groupOf(pid, row)
     if (SAMPLERS.has(group.name)) {
@@ -742,16 +743,240 @@ async function sampleProcesses() {
       system: !group.model && isSystem(row.path, group.name),
     }
     const footprint = footprints.get(pid)
+    appOfPid.set(pid, group.name)
     app.count++
     app.cpu += row.cpu
-    app.memory += footprint ? footprint.memory : row.rss
+    // A model's weights are mapped from disk and wired for Metal, which the footprint leaves out.
+    app.memory += group.model
+      ? Math.max(footprint?.memory ?? 0, row.rss)
+      : footprint
+        ? footprint.memory
+        : row.rss
     app.power += footprint?.power ?? 0
     app.gpu += gpuShares.get(pid) ?? 0
     // A group is system only if every process in it is.
     app.system &&= isSystem(row.path, group.name)
     apps.set(group.name, app)
   }
+  // Docker Desktop runs its containers in a Virtualization.framework VM, which macOS names only
+  // "Virtual Machine".
+  const vm = apps.get("Virtual Machine")
+  const dockerVm = [...rows.values()].some((row) => row.path.includes("com.docker.virtualization"))
+  if (vm && vm.count === 1 && dockerVm) {
+    apps.delete(vm.name)
+    vm.name = "Docker VM"
+    apps.set(vm.name, vm)
+  }
   state.procs = [...apps.values()]
+}
+
+// Who is talking to each model: the processes with a connection open to its port. When that's an
+// app's own server, like Unsloth Studio's, the requests come from whoever talks to that server.
+// A container's requests arrive through Docker's process, so the container is found by the port
+// its settings point at.
+const appOfPid = new Map<number, string>()
+const containers = { at: 0, byPort: new Map<number, string[]>() }
+
+/** A container working a model: who started it, when, and how far it says it has got. */
+interface Job {
+  name: string
+  by: string
+  started: number
+  done: number
+  total: number
+  /** When the log last reported progress. */
+  at: number
+  /** Seconds an item takes, from the log's own timestamps. */
+  pace: number
+  /** The usual wait between progress lines, in seconds. */
+  gap: number
+}
+const jobs = new Map<string, Job>()
+
+// Each container's progress is the last "done/total" its log printed, like a batch's "175/786".
+async function sampleContainers() {
+  containers.at = Date.now()
+  containers.byPort.clear()
+  const ids = (await run("docker", ["ps", "-q"])).split("\n").filter(Boolean)
+  if (!ids.length) {
+    jobs.clear()
+    return
+  }
+  const out = await run("docker", [
+    "inspect",
+    "--format",
+    "{{.Name}} {{.Created}} {{range .Config.Env}}{{.}} {{end}}",
+    ...ids,
+  ])
+  // Whoever ran `docker run --name` owns the container, while that client stays attached.
+  const launchers = new Map<string, string>()
+  for (const [pid, command] of processArgs) {
+    const name = command.match(/^\S*docker run .*--name[ =](\S+)/)?.[1]
+    if (name) {
+      launchers.set(name, appOfPid.get(pid) ?? "")
+    }
+  }
+  const running = new Set<string>()
+  const reading: Promise<void>[] = []
+  for (const line of out.split("\n")) {
+    const [name = "", created = ""] = line.replace(/^\//, "").split(" ")
+    const ports = [...line.matchAll(/host\.docker\.internal:(\d+)/g)].map((match) =>
+      Number(match[1]),
+    )
+    if (!name || !ports.length) {
+      continue
+    }
+    running.add(name)
+    for (const port of ports) {
+      const names = containers.byPort.get(port) ?? []
+      if (!names.includes(name)) {
+        containers.byPort.set(port, [...names, name])
+      }
+    }
+    const job = jobs.get(name) ?? {
+      name,
+      by: "",
+      started: Date.parse(created) || 0,
+      done: 0,
+      total: 0,
+      at: 0,
+      pace: 0,
+      gap: 0,
+    }
+    job.by = launchers.get(name) || job.by
+    jobs.set(name, job)
+    reading.push(readJob(job))
+  }
+  await Promise.all(reading)
+  for (const name of jobs.keys()) {
+    if (!running.has(name)) {
+      jobs.delete(name)
+    }
+  }
+}
+
+// Progress is the last "done/total" the log printed, timed by Docker's own timestamps.
+async function readJob(job: Job) {
+  const log = await run("docker", ["logs", "--timestamps", "--tail", "8", job.name])
+  const marks: { done: number; total: number; at: number }[] = []
+  for (const line of log.split("\n")) {
+    const at = Date.parse(line.split(" ")[0] ?? "")
+    const match = [...line.matchAll(/\b(\d+)\s*\/\s*(\d+)\b/g)].at(-1)
+    const done = Number(match?.[1] ?? 0)
+    const total = Number(match?.[2] ?? 0)
+    if (at && total && done <= total) {
+      marks.push({ done, total, at })
+    }
+  }
+  const first = marks[0]
+  const last = marks.at(-1)
+  if (!first || !last) {
+    return
+  }
+  job.done = last.done
+  job.total = last.total
+  job.at = last.at
+  const seconds = (last.at - first.at) / 1000
+  job.pace = last.done > first.done ? seconds / (last.done - first.done) : 0
+  job.gap = marks.length > 1 ? seconds / (marks.length - 1) : 0
+}
+
+/** Seconds a job has left at its pace so far. */
+function jobLeft(job: Job) {
+  return job.pace * (job.total - job.done)
+}
+
+/** Seconds since a job last reported, when that's well past its usual wait. */
+function jobStalled(job: Job) {
+  const silent = (Date.now() - job.at) / 1000
+  return job.gap && job.at && silent > Math.max(180, job.gap * 3) ? silent : 0
+}
+
+/** The jobs working a model, through any of its clients. */
+function jobsOf(model: LocalModel) {
+  return [...jobs.values()].filter((job) =>
+    [...model.clients.keys()].some((client) => client.startsWith(`${job.name} `)),
+  )
+}
+
+async function sampleClients() {
+  const ports = new Map<number, LocalModel[]>()
+  for (const model of models.values()) {
+    const port = Number(model.endpoint.match(/:(\d+)(\/|$)/)?.[1] ?? 0)
+    model.clients.clear()
+    if (port) {
+      ports.set(port, [...(ports.get(port) ?? []), model])
+    }
+  }
+  if (!ports.size) {
+    return
+  }
+  const out = await run("lsof", ["-nP", "-iTCP", "-FpnT"])
+  const listening = new Map<number, number[]>()
+  const links: { pid: number; port: number }[] = []
+  let pid = 0
+  let name = ""
+  for (const line of out.split("\n")) {
+    if (line.startsWith("p")) {
+      pid = Number(line.slice(1))
+    } else if (line.startsWith("n")) {
+      name = line.slice(1)
+    } else if (line === "TST=LISTEN") {
+      listening.set(pid, [...(listening.get(pid) ?? []), Number(name.split(":").pop())])
+    } else if (line === "TST=ESTABLISHED" && name.includes("->")) {
+      links.push({ pid, port: Number(name.split(":").pop()) })
+    }
+  }
+  const callers = (port: number, except: number) =>
+    links.filter((link) => link.port === port && link.pid !== except && link.pid !== process.pid)
+  let docker = false
+  for (const [port, held] of ports) {
+    const server = held[0]?.pid ?? 0
+    const owner = [...listening].find(([, open]) => open.includes(port))?.[0] ?? server
+    const counts = new Map<string, number>()
+    const add = (who: string) => counts.set(who, (counts.get(who) ?? 0) + 1)
+    for (const client of new Set(callers(port, owner).map((link) => link.pid))) {
+      const app = appOfPid.get(client) ?? `pid ${client}`
+      // One hop back through an app's own server, to whoever it's serving.
+      const upstream = [...new Set(listening.get(client) ?? [])].flatMap((open) =>
+        callers(open, client).map((caller) => ({ caller, open })),
+      )
+      if (!upstream.length) {
+        for (const link of callers(port, owner)) {
+          if (link.pid === client) {
+            add(app)
+          }
+        }
+      }
+      for (const { caller, open } of upstream) {
+        const from = appOfPid.get(caller.pid) ?? `pid ${caller.pid}`
+        const inDocker = /docker/i.test(from)
+        docker ||= inDocker
+        const container = inDocker ? containers.byPort.get(open)?.join("+") : ""
+        const by = container ? jobs.get(container)?.by : ""
+        add(`${container ? `${container}${by ? ` (${by})` : ""}` : from} via ${app}`)
+      }
+    }
+    for (const model of held) {
+      model.clients = counts
+    }
+  }
+  if (docker && Date.now() - containers.at > 5000) {
+    void sampleContainers()
+  }
+}
+
+/** Who uses a model, busiest first: "Docker ×4, Hermes". */
+function isJob(client: string) {
+  return [...jobs.keys()].some((job) => client.startsWith(`${job} `))
+}
+
+function clientsOf(model: LocalModel, most = Infinity) {
+  return [...model.clients]
+    .toSorted((a, b) => Number(isJob(b[0])) - Number(isJob(a[0])) || b[1] - a[1])
+    .slice(0, most)
+    .map(([name, count]) => (count > 1 ? `${name} ×${count}` : name))
+    .join(", ")
 }
 
 async function sampleDisk() {
@@ -820,12 +1045,15 @@ interface LocalModel {
   depth: number
   /** When it last generated, 0 if not seen generating. */
   activeAt: number
+  /** Who has a connection open to it: app name to connection count. */
+  clients: Map<string, number>
   seen: boolean
 }
 
 const OLLAMA = `http://${(process.env.OLLAMA_HOST ?? "127.0.0.1:11434").replace(/^https?:\/\//, "")}`
 const LMS = `${homedir()}/.lmstudio/bin/lms`
 const models = new Map<string, LocalModel>()
+const llamaKeys = new Map<string, string>()
 const installed = new Map<string, number>()
 const ollamaBlobs = new Map<string, { blob: string; maxCtx: number }>()
 const pick = { id: "", manual: false }
@@ -869,6 +1097,7 @@ function newModel(id: string, engine: string, owner: string, name: string): Loca
     mark: null,
     depth: 0,
     activeAt: 0,
+    clients: new Map(),
     seen: true,
   }
 }
@@ -965,6 +1194,15 @@ async function openLlama(id: string, pid: number, args: string[]) {
   model.pid = pid
   model.path = path
   model.quant = quant
+  // Some apps delete the key file once the server has read it; then its stats stay locked.
+  const keyFile = flagOf(args, "--api-key-file")
+  if (keyFile) {
+    try {
+      llamaKeys.set(id, readFileSync(keyFile, "utf8").trim())
+    } catch {
+      llamaKeys.delete(id)
+    }
+  }
   model.endpoint = `http://${flagOf(args, "--host") || "127.0.0.1"}:${flagOf(args, "--port") || "8080"}`
   model.ctx = Number(flagOf(args, "--ctx-size", "-c")) || 0
   model.kv = flagOf(args, "--cache-type-k", "-ctk") || "f16"
@@ -994,22 +1232,28 @@ async function openLlama(id: string, pid: number, args: string[]) {
   model.vision = model.vision || Boolean(parsed?.modalities?.vision)
 }
 
+// Asked with fetch, so a key never sits in a process's arguments for `ps` to show.
+async function llamaGet(model: LocalModel, path: string) {
+  const key = llamaKeys.get(model.id)
+  try {
+    const response = await fetch(`${model.endpoint}${path}`, {
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      signal: AbortSignal.timeout(1000),
+    })
+    return { status: response.status, body: response.ok ? await response.text() : "" }
+  } catch {
+    return { status: 0, body: "" }
+  }
+}
+
 async function pollLlama(model: LocalModel) {
-  const [metrics, slots, code] = await Promise.all([
-    run("curl", ["-s", "-m", "1", `${model.endpoint}/metrics`]),
-    run("curl", ["-s", "-m", "1", `${model.endpoint}/slots`]),
-    run("curl", [
-      "-s",
-      "-m",
-      "1",
-      "-o",
-      "/dev/null",
-      "-w",
-      "%{http_code}",
-      `${model.endpoint}/slots`,
-    ]),
+  const [metricsReply, slotsReply] = await Promise.all([
+    llamaGet(model, "/metrics"),
+    llamaGet(model, "/slots"),
   ])
-  model.locked = code.trim() === "401"
+  const metrics = metricsReply.body
+  const slots = slotsReply.body
+  model.locked = slotsReply.status === 401
   for (const line of metrics.split("\n")) {
     const match = line.match(/^llamacpp:([a-z_]+) ([\d.e+-]+)$/)
     if (match?.[1]) {
@@ -1344,6 +1588,135 @@ async function sampleLmStudio() {
   }
 }
 
+// oMLX: its server renames itself `omlx-server`, so its arguments name no model. It says what it has
+// loaded at /v1/models/status, on the host and port in its settings, to whoever has its API key.
+const omlx = { pid: 0, uptime: 0, cpu: 0, rss: 0 }
+const OMLX_SETTINGS = `${homedir()}/.omlx/settings.json`
+// The key lives in the login keychain; oMLX's own settings hold it too. Read once, again on a 401.
+const OMLX_KEYCHAIN = { service: "Hermes oMLX API Key", account: "jack" }
+let omlxKey: string | undefined
+
+// What the server process is doing, given to each model it holds.
+function fromOmlx(model: LocalModel, endpoint: string, locked: boolean) {
+  model.pid = omlx.pid
+  model.uptime = omlx.uptime
+  model.cpu = omlx.cpu
+  model.rss = omlx.rss
+  model.endpoint = endpoint
+  model.locked = locked
+  model.seen = true
+}
+
+interface OmlxSettings {
+  server?: { host?: string; port?: number }
+  auth?: { api_key?: string }
+}
+
+function omlxSettings() {
+  try {
+    return json<OmlxSettings>(readFileSync(OMLX_SETTINGS, "utf8")) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+function omlxEndpoint(settings: OmlxSettings | undefined) {
+  const server = settings?.server
+  const host = !server?.host || server.host === "0.0.0.0" ? "127.0.0.1" : server.host
+  return `http://${host}:${server?.port || 8000}`
+}
+
+async function omlxApiKey(settings: OmlxSettings | undefined) {
+  if (omlxKey === undefined) {
+    const stored = await run("security", [
+      "find-generic-password",
+      "-s",
+      OMLX_KEYCHAIN.service,
+      "-a",
+      OMLX_KEYCHAIN.account,
+      "-w",
+    ])
+    omlxKey = stored.trim() || settings?.auth?.api_key || ""
+  }
+  return omlxKey
+}
+
+// Asked with fetch, not curl, so the key never sits in a process's arguments for `ps` to show.
+async function omlxGet(url: string, key: string) {
+  try {
+    const response = await fetch(url, {
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      signal: AbortSignal.timeout(1000),
+    })
+    if (response.status === 401 || response.status === 403) {
+      omlxKey = undefined
+    }
+    return response.ok ? await response.text() : ""
+  } catch {
+    return ""
+  }
+}
+
+async function sampleOmlx() {
+  const settings = omlxSettings()
+  const endpoint = omlxEndpoint(settings)
+  const key = await omlxApiKey(settings)
+  const status = json<{
+    model_count?: number
+    models?: {
+      id: string
+      model_path?: string
+      loaded?: boolean
+      is_loading?: boolean
+      estimated_size?: number
+      actual_size?: number | null
+      engine_type?: string
+      model_type?: string
+      config_model_type?: string
+      model_context_length?: number
+      max_context_window?: number
+      pinned?: boolean
+      last_access?: number | null
+    }[]
+  }>(await omlxGet(`${endpoint}/v1/models/status`, key))
+  if (!status?.models) {
+    // Up but not answering, or wanting the API key: it's running, just not saying what.
+    const model = models.get("omlx:") ?? newModel("omlx:", "MLX", "oMLX", "oMLX server")
+    models.set(model.id, model)
+    fromOmlx(model, endpoint, true)
+    return
+  }
+  if (status.model_count !== undefined) {
+    installed.set("oMLX", status.model_count)
+  }
+  for (const loaded of status.models) {
+    if (!loaded.loaded && !loaded.is_loading) {
+      continue
+    }
+    const id = `omlx:${loaded.id}`
+    const model = models.get(id) ?? newModel(id, "MLX", "oMLX", loaded.id)
+    models.set(id, model)
+    fromOmlx(model, endpoint, false)
+    model.path = loaded.model_path ?? ""
+    model.size = loaded.actual_size || loaded.estimated_size || 0
+    model.ctx = loaded.max_context_window ?? 0
+    model.maxCtx = loaded.model_context_length ?? 0
+    model.vision = loaded.engine_type === "vlm" || loaded.model_type === "vlm"
+    model.quant = loaded.id.match(/(?:^|-)(o?Q\d\w*|\d+bit|bf16|fp16|f16)(?:-|$)/i)?.[1] ?? ""
+    model.params =
+      loaded.id.match(/(?:^|-)(\d+(?:\.\d+)?B(?:-A\d+(?:\.\d+)?B)?)(?:-|$)/i)?.[1] ?? ""
+    model.kind = loaded.engine_type === "embedding" ? "embeddings" : ""
+    model.status = loaded.is_loading ? "loading" : model.cpu > 15 ? "busy" : "idle"
+    if (model.status === "busy") {
+      model.activeAt = Date.now()
+    }
+    model.notes = [
+      loaded.config_model_type ? `arch ${loaded.config_model_type}` : "",
+      loaded.pinned ? "pinned" : "",
+    ].filter(Boolean)
+  }
+}
+
 async function sampleInstalled() {
   const [tags, lms] = await Promise.all([
     run("curl", ["-s", "-m", "1", `${OLLAMA}/api/tags`]),
@@ -1429,6 +1802,7 @@ async function sampleModels() {
   processArgs.clear()
   let ollama = false
   let studio = false
+  omlx.pid = 0
   unsloth.seen = false
   const opening: Promise<void>[] = []
   for (const line of out.split("\n")) {
@@ -1450,6 +1824,13 @@ async function sampleModels() {
       unsloth.seen = true
     }
     let id = ""
+    if (exe === "omlx-server" || exe.endsWith("/omlx-server")) {
+      omlx.pid = pid
+      omlx.uptime = etimeSeconds(match[2] ?? "0")
+      omlx.cpu = Number(match[3])
+      omlx.rss = Math.max(Number(match[4]) * 1024, footprints.get(pid)?.memory ?? 0)
+      continue
+    }
     if (
       (exe.endsWith("llama-server") || exe.endsWith("llamafile")) &&
       args.some((arg) => arg === "--model" || arg === "-m")
@@ -1493,6 +1874,9 @@ async function sampleModels() {
   const asks: Promise<void>[] = []
   if (ollama) {
     asks.push(sampleOllama())
+  }
+  if (omlx.pid) {
+    asks.push(sampleOmlx())
   }
   // LM Studio's CLI costs a tenth of a second of CPU to ask, so it's asked every five seconds.
   if (studio && modelTick % 5 === 0) {
@@ -2059,6 +2443,7 @@ every(1000, () => {
 })
 every(2000, samplePower)
 every(2000, sampleProcesses)
+every(3000, sampleClients)
 watchFootprints()
 watchSensors()
 every(15000, sampleDisk)
@@ -2293,12 +2678,13 @@ function meterRow(
   share: number,
   value: string,
   color?: Color,
+  widths?: { name: number; value: number },
 ) {
   if (y >= rect.y + rect.rows) {
     return
   }
-  const nameWidth = Math.max(9, name.length + 1)
-  const valueWidth = Math.max(7, value.length + 1)
+  const nameWidth = Math.max(widths?.name ?? 9, name.length + 1)
+  const valueWidth = Math.max(widths?.value ?? 7, value.length + 1)
   text(frame, rect.x, y, name, { fg: MUTED }, rect)
   const fill = color ?? heat(share)
   drawMeter(
@@ -2465,15 +2851,16 @@ function drawMemory(frame: Frame, rect: Rect) {
     bytes(state.mem.cached),
     MUTED,
   )
-  const swap = state.mem.swapTotal ? state.mem.swapUsed / state.mem.swapTotal : 0
+  // macOS grows swap as it needs it, so what's in it is history; paging now is what hurts.
+  const paging = state.mem.swapping
   meterRow(
     frame,
     inner,
     inner.y + 4,
     "swap",
-    swap,
-    bytes(state.mem.swapUsed),
-    swap > 0.8 ? RED : TEAL,
+    state.mem.swapUsed / info.memory,
+    paging > 0 ? `${bytes(state.mem.swapUsed)} +${bytes(paging, 0)}/s` : bytes(state.mem.swapUsed),
+    paging > 1024 ** 2 ? RED : paging > 0 ? AMBER : MUTED,
   )
   const spark = { ...inner, y: inner.y + 5, rows: inner.rows - 5 }
   if (spark.rows > 0) {
@@ -2551,9 +2938,57 @@ function tempColor(celsius: number) {
   return celsius >= 100 ? RED : celsius >= 90 ? AMBER : celsius >= 70 ? TEAL : GREEN
 }
 
+// A rotor is a two-bladed propeller in a 5×3 box. Its eight compass points run clockwise from
+// north, each with the stroke that points out from the hub, and a blade sits on opposite points.
+const ROTOR_POINTS: [number, number, string][] = [
+  [2, 0, "│"],
+  [4, 0, "╱"],
+  [4, 1, "─"],
+  [4, 2, "╲"],
+  [2, 2, "│"],
+  [0, 2, "╱"],
+  [0, 1, "─"],
+  [0, 0, "╲"],
+]
+const rotorPhases: number[] = []
+
+// The real fans turn 80 times a second, too fast to draw, so a rotor's spin only tracks the share
+// of top speed: a slow turn at idle, a blur near the top.
+function drawRotors(frame: Frame, inner: Rect) {
+  const width = 16
+  const names = state.fans.length === 2 ? ["L", "R"] : []
+  state.fans.forEach((fan, at) => {
+    const x = inner.x + at * Math.max(width, Math.floor(inner.columns / state.fans.length))
+    if (x + width > inner.x + inner.columns + 2) {
+      return
+    }
+    const share = Math.min(1, fan.rpm / fan.max)
+    const color = heat(share)
+    const turns = fan.rpm > 0 ? 1.5 + share * 14 : 0
+    const phase = ((rotorPhases[at] ?? 0) + (frame.delta / 1000) * turns) % 8
+    rotorPhases[at] = phase
+    const step = Math.floor(phase)
+    ROTOR_POINTS.forEach(([dx, dy, glyph], point) => {
+      const behind = (step - point + 8) % 4
+      const style: StyleInput =
+        behind === 0
+          ? { fg: color, bold: true }
+          : behind === 1 && fan.rpm > 0
+            ? { fg: color, dim: true }
+            : { fg: FAINT }
+      text(frame, x + dx, inner.y + dy, behind <= 1 ? glyph : "·", style, inner)
+    })
+    text(frame, x + 2, inner.y + 1, "●", { fg: TEXT }, inner)
+    text(frame, x + 6, inner.y, `fan ${names[at] ?? at + 1}`, { fg: MUTED }, inner)
+    text(frame, x + 6, inner.y + 1, `${fan.rpm} rpm`, { fg: color, bold: true }, inner)
+    text(frame, x + 6, inner.y + 2, `${(share * 100).toFixed(0)}% max`, { fg: MUTED }, inner)
+  })
+}
+
 function drawThermals(frame: Frame, rect: Rect) {
   const t = state.temps
-  const pressure = ["", " · moderate", " · heavy", " · trapping", " · sleeping"][state.thermal] ?? ""
+  const pressure =
+    ["", " · moderate", " · heavy", " · trapping", " · sleeping"][state.thermal] ?? ""
   const inner = panel(frame, rect, `Fans & Temps${pressure}`, state.thermal ? RED : TEAL)
   if (!state.sensorsRead) {
     text(frame, inner.x, inner.y, "reading sensors…", { fg: MUTED }, inner)
@@ -2563,24 +2998,39 @@ function drawThermals(frame: Frame, rect: Rect) {
   if (!state.fans.length) {
     text(frame, inner.x, y++, "no fans · passive cooling", { fg: MUTED }, inner)
   }
-  const sides = state.fans.length === 2 ? ["fan L", "fan R"] : []
-  state.fans.forEach((fan, at) => {
-    const share = Math.min(1, fan.rpm / fan.max)
-    meterRow(frame, inner, y++, sides[at] ?? `fan ${at + 1}`, share, `${fan.rpm} rpm`)
-  })
+  if (state.fans.length && inner.rows >= 3) {
+    drawRotors(frame, inner)
+    y += 3
+  }
   if (!t.hottest && !t.battery) {
     text(frame, inner.x, y, "no temperature sensors", { fg: MUTED }, inner)
     return
   }
   if (t.hottest && y < inner.y + inner.rows) {
-    const end = label(frame, inner.x, y, "chip", `${t.hottest.toFixed(0)}°C`, inner, tempColor(t.hottest))
+    const end = label(
+      frame,
+      inner.x,
+      y,
+      "chip",
+      `${t.hottest.toFixed(0)}°C`,
+      inner,
+      tempColor(t.hottest),
+    )
     label(frame, end + 2, y, "avg", `${t.average.toFixed(0)}°C`, inner, tempColor(t.average))
     y++
   }
   if ((t.battery || t.ssd) && y < inner.y + inner.rows) {
     let end = inner.x - 2
     if (t.battery) {
-      end = label(frame, end + 2, y, "battery", `${t.battery.toFixed(0)}°C`, inner, t.battery >= 40 ? AMBER : TEXT)
+      end = label(
+        frame,
+        end + 2,
+        y,
+        "battery",
+        `${t.battery.toFixed(0)}°C`,
+        inner,
+        t.battery >= 40 ? AMBER : TEXT,
+      )
     }
     if (t.ssd) {
       label(frame, end + 2, y, "ssd", `${t.ssd.toFixed(0)}°C`, inner)
@@ -2649,7 +3099,7 @@ function quitWorthy(app: AppUsage) {
 // The apps, as a memory budget: memory decides whether a model fits, so the models come first,
 // then whatever else holds memory, the GPU or the CPU. Idle daemons fold into one line.
 function drawProcesses(frame: Frame, rect: Rect) {
-  const inner = panel(frame, rect, `Apps by ${state.sortBy} · ◆ model ↓ quit ! GPU`, RED)
+  const inner = panel(frame, rect, `Apps by ${state.sortBy}`, RED)
   if (inner.rows < 2) {
     return
   }
@@ -2667,48 +3117,62 @@ function drawProcesses(frame: Frame, rect: Rect) {
   const freed = candidates.slice(0, 2).reduce((sum, app) => sum + app.memory, 0)
   const advice = tight && candidates.length ? `quit ↓ → +${bytes(freed, 0)}` : ""
 
+  // What's allocated to the GPU against what Metal lets it have: the next model has to fit in
+  // the gap. Idle models can sit allocated with little of it in active use, shown after.
+  const gpuShare = info.gpuCap ? state.gpu.allocated / info.gpuCap : 0
   if (roomy) {
+    const freeText = `${bytes(free)} of ${bytes(total, 0)}`
+    const gpuText = `${bytes(state.gpu.allocated, 0)} of ${bytes(info.gpuCap, 0)}`
+    const widths = { name: 10, value: Math.max(freeText.length, gpuText.length) + 1 }
     meterRow(
       frame,
       inner,
       y++,
       "free",
       freeShare,
-      `${bytes(free)} of ${bytes(total, 0)}`,
+      freeText,
       freeShare < 0.1 ? RED : freeShare < 0.2 ? AMBER : GREEN,
+      widths,
     )
-    // What's allocated to the GPU against what Metal lets it have: the next model has to fit in
-    // the gap. Idle models can sit allocated with little of it in active use, shown after.
-    const gpuShare = info.gpuCap ? state.gpu.allocated / info.gpuCap : 0
     meterRow(
       frame,
       inner,
       y++,
       "gpu alloc",
       gpuShare,
-      `${bytes(state.gpu.allocated, 0)}/${bytes(info.gpuCap, 0)}${info.gpuCapSet ? "" : "*"}`,
+      gpuText,
       gpuShare > 0.92 ? RED : gpuShare > 0.8 ? AMBER : VIOLET,
+      widths,
     )
   }
-  // Paging now is what slows a model; swap left over from hours ago isn't.
-  const pagingText = paging > 0 ? `paging ${bytes(paging)}/s` : "no paging"
-  let x = text(
-    frame,
-    inner.x,
-    y,
-    pagingText,
-    { fg: paging > 1024 ** 2 ? RED : paging > 0 ? AMBER : GREEN, bold: paging > 0 },
-    inner,
-  )
-  if (state.battery.mode === "Low Power") {
-    x = text(frame, x + 2, y, "low power: GPU −⅓", { fg: AMBER, bold: true }, inner)
+  // A line only when there's something to do: paging now is what slows a model, and swap left
+  // over from hours ago isn't. Metal's default cap only matters once the GPU nears it.
+  const lowPower = state.battery.mode === "Low Power"
+  const capNote = roomy && !info.gpuCapSet && gpuShare > 0.8 ? "cap is Metal's default" : ""
+  if (paging > 0 || lowPower || advice || capNote) {
+    let x = inner.x
+    if (paging > 0) {
+      x = text(
+        frame,
+        x,
+        y,
+        `paging ${bytes(paging)}/s`,
+        { fg: paging > 1024 ** 2 ? RED : AMBER, bold: true },
+        inner,
+      )
+      x += 2
+    }
+    if (lowPower) {
+      x = text(frame, x, y, "low power: GPU −⅓", { fg: AMBER, bold: true }, inner) + 2
+    }
+    if (advice) {
+      x = text(frame, x, y, advice, { fg: AMBER }, inner) + 2
+    }
+    if (capNote) {
+      text(frame, x, y, capNote, { fg: FAINT }, inner)
+    }
+    y++
   }
-  if (advice) {
-    text(frame, x + 2, y, advice, { fg: AMBER }, inner)
-  } else if (roomy && !info.gpuCapSet && x < inner.x + inner.columns - 16) {
-    text(frame, inner.x + inner.columns - 14, y, "*Metal default", { fg: FAINT }, inner)
-  }
-  y++
 
   const owners = new Set([...models.values()].map((model) => model.owner))
   const busyModel = [...models.values()].some((model) => statusOf(model)[0] === "generating")
@@ -2721,7 +3185,10 @@ function drawProcesses(frame: Frame, rect: Rect) {
   const key = (app: AppUsage) =>
     state.sortBy === "gpu" ? app.gpu : state.sortBy === "cpu" ? app.cpu : app.memory
   others = others.toSorted((a, b) => key(b) - key(a) || b.memory - a.memory)
-  const sorted = [...modelApps, ...others]
+  // Each model's host app follows it, so what a model costs reads as one block.
+  const hosts = others.filter((app) => owners.has(app.name))
+  others = others.filter((app) => !owners.has(app.name))
+  const sorted = [...modelApps, ...hosts, ...others]
 
   // Columns, narrowest first to go: CPU, then GPU. Names keep at least 12 cells.
   const memWidth = 7
@@ -2765,7 +3232,11 @@ function drawProcesses(frame: Frame, rect: Rect) {
       : app.count > 1
         ? ` ×${app.count}`
         : ""
-    const title = truncate(app.model || app.name, Math.max(4, nameWidth - suffix.length))
+    const indent = hosts.includes(app) ? 2 : 0
+    const title = truncate(
+      `${indent ? "└ " : ""}${app.model || app.name}`,
+      Math.max(4, nameWidth - suffix.length),
+    )
     const after = text(
       frame,
       inner.x + 2,
@@ -2807,6 +3278,21 @@ function drawProcesses(frame: Frame, rect: Rect) {
     }
     y++
   }
+  // The key for the marks, only those on screen.
+  const marks = new Set<string>()
+  for (const app of shownApps) {
+    const competing =
+      !app.model && !app.system && !owners.has(app.name) && busyModel && Math.min(1, app.gpu) > 0.05
+    if (competing) {
+      marks.add("! GPU")
+    } else if (tight && candidates.slice(0, 2).includes(app)) {
+      marks.add("↓ quit")
+    }
+  }
+  if (marks.size) {
+    const legend = ` ${[...marks].join(" ")} `
+    text(frame, rect.x + rect.columns - legend.length - 2, rect.y, legend, { fg: AMBER }, rect)
+  }
   if (state.sortBy === "gpu" && !others.length && y < bottom - 1) {
     text(frame, inner.x + 2, y, "nothing else on the GPU", { fg: GREEN }, inner)
   }
@@ -2840,7 +3326,7 @@ function drawModels(frame: Frame, rect: Rect) {
       frame,
       inner.x,
       inner.y + 1,
-      "llama.cpp, Ollama, LM Studio and MLX show up here.",
+      "llama.cpp, Ollama, LM Studio, oMLX and MLX show up here.",
       { fg: FAINT },
       inner,
     )
@@ -2958,6 +3444,49 @@ function drawModels(frame: Frame, rect: Rect) {
     model.uptime ? `up ${compactDuration(model.uptime)}` : "",
   ]
   text(frame, inner.x, y++, setup.filter(Boolean).join(" · "), { fg: FAINT }, inner)
+  const users = clientsOf(model)
+  label(
+    frame,
+    inner.x,
+    y++,
+    "used by",
+    users || "no one connected",
+    inner,
+    users ? TEXT : FAINT,
+  )
+  // A batch job working the model: who started it, and how far it has got.
+  for (const job of jobsOf(model)) {
+    if (y >= bottom - 3) {
+      break
+    }
+    const since = new Date(job.started)
+    const when = job.started ? ` at ${pad(since.getHours())}:${pad(since.getMinutes())}` : ""
+    const x = text(frame, inner.x, y, "▶ ", { fg: GREEN, bold: true }, inner)
+    const after = text(frame, x, y, job.name, { fg: TEXT, bold: true }, inner)
+    text(frame, after, y++, ` · started${job.by ? ` by ${job.by}` : ""}${when}`, { fg: MUTED }, inner)
+    if (job.total) {
+      const stalled = jobStalled(job)
+      const left = jobLeft(job)
+      const status = stalled
+        ? `no progress for ${compactDuration(stalled)}`
+        : left
+          ? `~${compactDuration(left)} left`
+          : ""
+      const value = `${job.done}/${job.total} · ${((job.done / job.total) * 100).toFixed(0)}%${status ? ` · ${status}` : ""}`
+      const color = stalled ? AMBER : TEAL
+      meterRow(frame, inner, y++, "", job.done / job.total, value, color, { name: 2, value: 7 })
+      if (stalled && job.gap && y < bottom - 3) {
+        text(
+          frame,
+          inner.x + 2,
+          y++,
+          `stuck? it usually reports every ${compactDuration(job.gap)}; check its longest generations`,
+          { fg: AMBER },
+          inner,
+        )
+      }
+    }
+  }
   if (model.notes.length) {
     text(frame, inner.x, y++, model.notes.join(" · "), { fg: FAINT }, inner)
   }
@@ -2997,7 +3526,9 @@ function drawModels(frame: Frame, rect: Rect) {
     } else {
       x = model.lastRate
         ? label(frame, x, y, "last speed", `${model.lastRate.toFixed(1)} tok/s`, inner, GREEN)
-        : label(frame, x, y, "speed", "— no tokens yet", inner, MUTED)
+        : model.locked
+          ? label(frame, x, y, "speed", "unknown · its stats need the key it was started with", inner, MUTED)
+          : label(frame, x, y, "speed", "— no tokens yet", inner, MUTED)
     }
     const prefill = model.prefill > 0 ? model.prefill : prefillAverage
     if (prefill) {
@@ -3509,7 +4040,17 @@ function troubleAdvice(items: Trouble[]) {
     return steps.length ? `→ ${steps.join(" or ")}` : "→ use a smaller quant or a shorter context"
   }
   if (kinds.has("heat")) {
-    return "→ give it air, or switch to High Power Mode if this Mac has it"
+    const hottest = state.procs.toSorted((a, b) => b.gpu - a.gpu || b.cpu - a.cpu)[0]
+    const model = [...models.values()].find((candidate) => candidate.clients.size)
+    const cause =
+      hottest && (hottest.gpu > 0.3 || hottest.cpu > 100)
+        ? `${hottest.model || hottest.name} at ${hottest.gpu > 0.3 ? `${(hottest.gpu * 100).toFixed(0)}% GPU` : `${hottest.cpu.toFixed(0)}% CPU`}${hottest.model && model ? ` for ${clientsOf(model, 1)}` : ""}`
+        : ""
+    const fix =
+      state.battery.mode && state.battery.mode !== "High Power"
+        ? "give it air, or High Power Mode to let the fans run"
+        : "give it air"
+    return `→ ${cause ? `${cause} · ` : ""}${fix}`
   }
   if (kinds.has("low")) {
     return "→ switch Energy Mode to Automatic in Battery settings"
@@ -3552,14 +4093,18 @@ function drawTrouble(frame: Frame, rect: Rect) {
     { fg: color, bg, bold: true },
     rect,
   )
+  const advice = troubleAdvice(trouble.active)
   const loaded = [...models.values()].filter((model) => model.size || model.rss)
-  const context = loaded.length ? ` · loaded: ${loaded.map((model) => model.name).join(", ")}` : ""
+  const context =
+    loaded.length && !advice.includes(" for ")
+      ? ` · loaded: ${loaded.map((model) => model.name).join(", ")}`
+      : ""
   const hint = "x dismiss "
   x = text(
     frame,
     rect.x + 3,
     rect.y + 1,
-    truncate(`${troubleAdvice(trouble.active)}${context}`, rect.columns - hint.length - 5),
+    truncate(`${advice}${context}`, rect.columns - hint.length - 5),
     { fg: TEXT, bg },
     rect,
   )
@@ -3629,9 +4174,9 @@ function view(frame: Frame) {
   const [header, banner, top, middle, bottom, footer] = split(frame.rect, "rows", [
     1,
     warning ? 2 : 0,
-    -4,
+    -3,
     8,
-    -5,
+    -6,
     1,
   ])
   if (header) {
