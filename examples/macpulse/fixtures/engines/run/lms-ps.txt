@@ -1,0 +1,1 @@
+[{"identifier":"demo-writer-7b","displayName":"Demo Writer 7B","sizeBytes":4500000000,"engine":"llama.cpp-mac","status":"idle","contextLength":8192,"paramsString":"7B","quantization":{"name":"Q4_K_M"}}]

@@ -1,5 +1,6 @@
 import { createTestApp, runApp } from "../../packages/tui/src/index.ts"
 import { FIXTURE } from "./core/fixture.ts"
+import { run } from "./core/io.ts"
 import { advance, every } from "./core/scheduler.ts"
 import { sampleCloud, SHOW_CLOUD } from "./sources/cloud.ts"
 import { sampleDocker } from "./sources/docker.ts"
@@ -8,14 +9,14 @@ import { sampleProcesses } from "./sources/processes.ts"
 import { saveSpeeds } from "./sources/speed.ts"
 import { sampleCpu } from "./sources/system/cpu.ts"
 import { sampleDisk } from "./sources/system/disk.ts"
-import { watchFootprints } from "./sources/system/footprints.ts"
+import { readFootprints, watchFootprints } from "./sources/system/footprints.ts"
 import { sampleGpu } from "./sources/system/gpu.ts"
 import { readInfo } from "./sources/system/info.ts"
 import { sampleMemory } from "./sources/system/memory.ts"
 import { sampleNetwork } from "./sources/system/network.ts"
 import { samplePower } from "./sources/system/power.ts"
 import { watchSensors } from "./sources/system/sensors.ts"
-import { sampleClients } from "./sources/tracing/clients.ts"
+import { containersRead, sampleClients } from "./sources/tracing/clients.ts"
 import { checkTrouble } from "./sources/trouble.ts"
 import { facts } from "./ui/facts.ts"
 import { keys } from "./ui/keys.ts"
@@ -56,11 +57,52 @@ function start() {
   every(1000, checkTrouble)
 }
 
-/** Samples, then draws to the terminal; with MACPULSE_SNAPSHOT=1, prints one screen and exits. */
-function main() {
+/** Waits `ms`, on the fixture's clock in a fixture. */
+function pause(ms: number) {
+  if (FIXTURE) {
+    return advance(ms)
+  }
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, ms)
+  })
+}
+
+/**
+ * One reading of everything, for a command that prints and exits. What's measured over time, like
+ * the CPU, each app's share of the GPU and paging, is measured over most of a second. Who uses
+ * each model, and the progress of the jobs that do, are traced last. Nothing is scheduled, and
+ * nothing notifies.
+ */
+async function sampleOnce() {
+  await Promise.all([
+    readInfo(),
+    // One sample from top gives each process's footprint, the memory Activity Monitor shows.
+    run("top", ["-l", "1", "-stats", "pid,mem,power"]).then(readFootprints),
+    sampleModels(),
+    sampleProcesses(),
+    sampleMemory(),
+    samplePower(),
+    sampleDisk(),
+  ])
+  await pause(800)
+  sampleCpu()
+  // The second pass has each app's GPU time over the wait, the models' details, and the
+  // processes counted under the models they hold.
+  await Promise.all([sampleGpu(), sampleModels(), sampleMemory()])
+  await sampleProcesses()
+  // Containers are named once they've been read, so the clients are traced again after.
+  await sampleClients()
+  await containersRead()
+  await sampleClients()
+}
+
+/**
+ * Samples, then draws to the terminal. With `snapshot`, which MACPULSE_SNAPSHOT=1 sets, it prints
+ * one screen and exits.
+ */
+function dashboard(snapshot = Boolean(process.env.MACPULSE_SNAPSHOT)) {
   start()
-  // MACPULSE_SNAPSHOT=1 prints one screen as text after a few samples, without a terminal.
-  if (process.env.MACPULSE_SNAPSHOT) {
+  if (snapshot) {
     const app = createTestApp({
       fps: FPS,
       view,
@@ -106,4 +148,4 @@ function main() {
   runApp({ fps: FPS, view, keys })
 }
 
-export { fpsOf, main, start }
+export { dashboard, fpsOf, sampleOnce, start }

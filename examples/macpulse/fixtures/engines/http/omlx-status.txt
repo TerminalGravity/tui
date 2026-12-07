@@ -1,0 +1,1 @@
+{"model_count":3,"models":[{"id":"demo-vision-8b-4bit","model_path":"/Users/demo/.omlx/models/demo-vision-8b-4bit","loaded":true,"estimated_size":6000000000,"engine_type":"vlm","max_context_window":32768,"model_context_length":131072}]}

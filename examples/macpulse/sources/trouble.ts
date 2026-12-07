@@ -180,4 +180,12 @@ function showTrouble() {
   return trouble.active.length > 0 && trouble.dismissed !== troubleSignature()
 }
 
-export { checkTrouble, generating, showTrouble, trouble, troubleAdvice, troubleSignature }
+export {
+  checkTrouble,
+  generating,
+  showTrouble,
+  trouble,
+  troubleAdvice,
+  troubleNow,
+  troubleSignature,
+}
