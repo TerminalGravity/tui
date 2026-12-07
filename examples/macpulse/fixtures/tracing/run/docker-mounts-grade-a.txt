@@ -1,0 +1,1 @@
+{"started":"2026-05-20T09:30:00.000000000Z","mounts":[{"Type":"bind","Source":"/Users/sam/evals/grade-a","Destination":"/out","Mode":"","RW":true,"Propagation":"rprivate"},{"Type":"volume","Name":"grader-cache","Source":"/var/lib/docker/volumes/grader-cache/_data","Destination":"/cache","Driver":"local","Mode":"z","RW":true,"Propagation":""}]}

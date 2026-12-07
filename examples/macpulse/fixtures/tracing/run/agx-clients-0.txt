@@ -1,0 +1,21 @@
++-o AGXAcceleratorG16X  <class AGXAcceleratorG16X>
+  +-o AGXDeviceUserClient  <class AGXDeviceUserClient, id 0x100000899, !registered, !matched, active, busy 0, retain 6>
+      {
+        "AppUsage" = ({"API"="Metal","accumulatedGPUTime"=500000000000})
+        "IOUserClientCreator" = "pid 2201, llama-server"
+      }
+  +-o AGXDeviceUserClient  <class AGXDeviceUserClient, id 0x10000089a, !registered, !matched, active, busy 0, retain 6>
+      {
+        "AppUsage" = ({"API"="Metal","accumulatedGPUTime"=3000000000})
+        "IOUserClientCreator" = "pid 2202, llama-server"
+      }
+  +-o AGXDeviceUserClient  <class AGXDeviceUserClient, id 0x100000191, !registered, !matched, active, busy 0, retain 6>
+      {
+        "AppUsage" = ({"API"="Metal","accumulatedGPUTime"=200000000000})
+        "IOUserClientCreator" = "pid 401, WindowServer"
+      }
+  +-o AGXDeviceUserClient  <class AGXDeviceUserClient, id 0x100000c8b, !registered, !matched, active, busy 0, retain 6>
+      {
+        "AppUsage" = ({"API"="Metal","accumulatedGPUTime"=40000000000})
+        "IOUserClientCreator" = "pid 2011, com.apple.WebKit.WebContent"
+      }

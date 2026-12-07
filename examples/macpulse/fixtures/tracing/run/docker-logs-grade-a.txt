@@ -1,0 +1,2 @@
+2026-05-20T09:30:01.000000000Z [grader] suite grammar loaded
+2026-05-20T09:30:01.200000000Z [grader] writing results to /out/run-0520/results.jsonl
