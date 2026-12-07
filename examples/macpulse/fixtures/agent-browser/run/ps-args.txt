@@ -1,0 +1,5 @@
+ 4242       00:10   5.0    120000 node examples/macpulse.ts
+ 5100    01:02:00  12.0    600000 claude
+ 5200    03:10:00   8.0    500000 claude bg-spare --resume
+ 5300       45:00   6.0    300000 codex
+ 6500       00:02   0.0      9000 agent-browser snapshot -i

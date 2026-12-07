@@ -4,6 +4,7 @@ import { big, bytes, compactDuration, short, shortModel, tokens } from "../core/
 import { info, state } from "../core/state.ts"
 import { localSavings, priceOf, sessions } from "../sources/cloud.ts"
 import { models } from "../sources/models/model.ts"
+import { browsers } from "../sources/tracing/browsers.ts"
 
 // Facts, worked out from what's sampled.
 
@@ -169,6 +170,17 @@ function facts() {
   if (saved.out && saved.cost >= 0.01) {
     list.push(
       `Your local models wrote ${short(saved.out)} tokens that would have cost about $${saved.cost.toFixed(2)} on Claude Sonnet 5.5.`,
+    )
+  }
+  if (browsers.sessions) {
+    const count = browsers.sessions
+    const agents = [
+      ...new Set(browsers.groups.map((group) => group.agent.replace(/ \(bg\)$/, ""))),
+    ].filter((agent) => agent !== "unknown")
+    const who =
+      agents.length > 1 ? `${agents.slice(0, -1).join(", ")} and ${agents.at(-1)}` : agents[0]
+    list.push(
+      `${count} headless Chrome${count === 1 ? " is" : "s are"} browsing${who ? ` for ${who}` : ""} right now (${bytes(browsers.memory)}).`,
     )
   }
   if (state.processCount) {

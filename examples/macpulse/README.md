@@ -39,6 +39,8 @@ Sources sample the Mac and write what they find into shared state. Panels read t
 - `tracing/clients.ts` finds who has a connection open to each model, one hop through an app's own server, and names an app's web view as its window.
 - `tracing/containers.ts` maps Docker containers to the ports they call and to the app that ran `docker run --name`.
 - `tracing/jobs.ts` reads a container's progress, time left and stalls from its log, or counts the results file it writes in a mounted folder when the log has no progress line.
+- `tracing/agents.ts` says which coding agent started a process, Claude Code, Codex or Hermes, whether a Claude Code session runs in the background, and the project it was working in. It is described below.
+- `tracing/browsers.ts` counts agent-browser's daemons and the Chrome for Testing each one starts into sessions, and adds the sessions up by agent and project.
 - `speed.ts` saves each finished run's speed and compares the current speed with the model's history.
 - `cloud.ts` reads Claude Code and Codex session logs; its panel is off for now.
 - `trouble.ts` decides when to warn, and what to suggest.
@@ -83,7 +85,7 @@ Set `MACPULSE_FIXTURE_MISSES=1` to print, once each, every key the fixture has n
 
 ## Record a fixture
 
-`MACPULSE_RECORD=<dir>` runs macpulse against the real Mac and also writes what it saw into `<dir>`, in the fixture format. It keeps up to eight answers per key and 256 KB of each stream. It never records the keys macpulse reads, from a model server's key file or from the keychain, and it doesn't record the cloud session logs.
+`MACPULSE_RECORD=<dir>` runs macpulse against the real Mac and also writes what it saw into `<dir>`, in the fixture format. It keeps up to eight answers per key and 256 KB of each stream. It never records the keys macpulse reads, from a model server's key file or from the keychain, or a process's environment, and it doesn't record the cloud session logs.
 
 ```sh
 MACPULSE_RECORD=/tmp/macpulse-recording node examples/macpulse.ts
@@ -96,6 +98,19 @@ A recording holds your process list, command lines, user name, home folder, host
 3. Replace app names, process lists, command lines, container names, model names, MAC and IP addresses, serial numbers and log lines with made-up ones.
 4. Search the folder for anything that came from your Mac, for example with `grep -ri <your user name>`, before you commit it.
 5. Run the fixture with `MACPULSE_FIXTURE_MISSES=1` and fill in what it asks for.
+
+## Trace agents
+
+`sources/tracing/agents.ts` maps a process to the agent that started it, for any view that wants to say what an agent is running. `traceAgents(pids, argsOf)` asks about the pids it is given, and `agentOf(pid)` then returns `{ agent, sessionPid, background, project, session }`:
+
+- `agent` comes from the environment: `CLAUDECODE` or `CLAUDE_CODE_AGENT` is Claude Code, any `CODEX_` variable is Codex, and any `HERMES` variable is Hermes.
+- `sessionPid` is the Claude Code process whose socket `CLAUDE_CODE_MESSAGING_SOCKET` names, and `background` says whether that process was started as `claude bg…`.
+- `project` is the working folder: `<repo> · <name>` for a folder under `<repo>/.claude/worktrees/<name>`, and otherwise its last two folders, or `~` for the home folder itself.
+- `session` is the name agent-browser was given with `--session`.
+
+An environment holds secrets, so the module reads it with `ps eww` only for the pids it is passed, today agent-browser's daemons, and only once each. The output goes through `runSecret`, so a recording never holds it, and parsing keeps the values of `AGENT_BROWSER_SESSION`, `AGENT_BROWSER_DAEMON`, `CLAUDECODE`, `CLAUDE_CODE_AGENT`, `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_MESSAGING_SOCKET`, the names of `CODEX_` and `HERMES` variables, and nothing else. With no daemon running, it asks nothing.
+
+The apps panel shows agent-browser as one app with its session count, and under it one row for each agent and project, with that row's memory, GPU and CPU. The `agent-browser` fixture is a made-up Mac with five sessions from three launchers.
 
 ## Add a harness
 

@@ -1,0 +1,29 @@
+{
+  "clock": "2026-06-11T14:00:00Z",
+  "utcOffset": 0,
+  "pid": 4242,
+  "host": {
+    "hostname": "forge-mac.local",
+    "home": "/Users/river",
+    "chip": "Apple M3 Pro",
+    "memory": 38654705664,
+    "uptime": 86400,
+    "loadavg": [3.1, 2.8, 2.6],
+    "cores": [0.2, 0.18, 0.22, 0.4, 0.35, 0.3, 0.25, 0.2, 0.15, 0.14, 0.13, 0.12]
+  },
+  "run": {
+    "vm_stat": "run/vm_stat.txt",
+    "sysctl -n vm.swapusage": "run/swapusage.txt",
+    "sysctl -n kern.memorystatus_vm_pressure_level": "run/pressure.txt",
+    "ps -Ao pid=,ppid=,pcpu=,rss=,comm=": "run/ps-comm.txt",
+    "ps -Ao pid=,etime=,pcpu=,rss=,args=": "run/ps-args.txt",
+    "ps eww -o pid=,command= -p 6101,6102,6103,6201,6301": [
+      "run/ps-env.txt",
+      "run/ps-env-later.txt"
+    ],
+    "lsof -a -p 6101,6102,6103,6201,6301 -d cwd -Fn": "run/lsof-cwd.txt"
+  },
+  "stream": {
+    "top -l 0 -s 3 -stats pid,mem,power": "stream/top.txt"
+  }
+}
