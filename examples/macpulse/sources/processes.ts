@@ -254,6 +254,9 @@ async function sampleProcesses() {
   // "Virtual Machine".
   const vm = apps.get("Virtual Machine")
   const dockerVm = [...rows.values()].some((row) => row.path.includes("com.docker.virtualization"))
+  docker.running = [...rows.values()].some((row) =>
+    /com\.docker\.(backend|virtualization)$/.test(row.path),
+  )
   if (vm && vm.count === 1 && dockerVm) {
     apps.delete(vm.name)
     vm.name = "Docker VM"
@@ -264,6 +267,9 @@ async function sampleProcesses() {
 
 // The app each process was counted under, as the apps panel names it.
 const appOfPid = new Map<number, string>()
+
+// Whether Docker Desktop is running, from the last process sample.
+const docker = { running: false }
 
 // Noise: a daemon or small app doing nothing. Shown again the moment it does something.
 function quiet(app: AppUsage) {
@@ -279,4 +285,4 @@ function quitWorthy(app: AppUsage) {
   return !app.model && !app.system && app.memory >= 2 * 1024 ** 3
 }
 
-export { appOfPid, bundleOf, processArgs, quiet, quitWorthy, sampleProcesses, scriptOf }
+export { appOfPid, bundleOf, docker, processArgs, quiet, quitWorthy, sampleProcesses, scriptOf }

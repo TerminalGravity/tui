@@ -51,8 +51,8 @@
   '│                                                          ││slot 1   █████████████████████████████▎░░░░░░░░░░░░░░░░░░░░░ 9.4K/16K 80% read││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│',
   '│                                                          ││                                                                              ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│',
   '│                                                          ││                                                                              ││✦ Since boot, 14 cores × ~4 GHz have had about 15.3       │',
-  '│                                                          ││session 824K in · 48.2K out · 2 running, 1 queued                             ││quadrillion clock ticks to play with.                     │',
-  '│+7 more · 389.3 MB                                        ││llama.cpp b6512 · 127.0.0.1:8081 · 17.5 GB rss · pid 2201                     ││                                                          │',
+  '│+7 more · 389.3 MB                                        ││session 824K in · 48.2K out · 2 running, 1 queued                             ││quadrillion clock ticks to play with.                     │',
+  '│system & wired · ~14.0 GB                                 ││llama.cpp b6512 · 127.0.0.1:8081 · 17.5 GB rss · pid 2201                     ││                                                          │',
   '╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯',
   '  q  quit   p  pause   f  next fact   s  sort apps: memory   m  next model   x  dismiss warning                                                                                                   0 fps'
 ]

@@ -1,0 +1,9 @@
+Up 3 hours
+Restarting (1) 4 seconds ago
+Restarting (137) Less than a second ago
+Exited (1) 12 minutes ago
+Exited (0) 2 minutes ago
+Exited (2) 3 hours ago
+Exited (1) About an hour ago
+Up 20 minutes (unhealthy)
+Created

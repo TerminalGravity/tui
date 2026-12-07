@@ -8,6 +8,7 @@ import {
 import { bytes } from "../core/format.ts"
 import { type AppUsage, info, state } from "../core/state.ts"
 import { AMBER, BLUE, FAINT, GREEN, MUTED, RED, TEXT, VIOLET } from "../core/theme.ts"
+import { containers } from "../sources/docker.ts"
 import { models, shortOwner } from "../sources/models/model.ts"
 import { statusOf } from "../sources/models/status.ts"
 import { quiet, quitWorthy } from "../sources/processes.ts"
@@ -98,15 +99,22 @@ function drawProcesses(frame: Frame, rect: Rect) {
   const owners = new Set([...models.values()].map((model) => model.owner))
   const busyModel = [...models.values()].some((model) => statusOf(model)[0] === "generating")
   const modelApps = state.procs.filter((app) => app.model).toSorted((a, b) => b.memory - a.memory)
-  const hidden = state.procs.filter(quiet)
   let others = state.procs.filter((app) => !app.model && !quiet(app))
   if (state.sortBy === "gpu") {
     others = others.filter((app) => app.gpu >= 0.02)
   }
   others = others.toSorted((a, b) => sortKey(b) - sortKey(a) || b.memory - a.memory)
-  // Each model's host app follows it, so what a model costs reads as one block.
-  const hosts = others.filter((app) => owners.has(app.name))
-  others = others.filter((app) => !owners.has(app.name))
+  // Each model's host app follows it, so what a model costs reads as one block, but only once
+  // the model's own row is there: in the first samples a model can be known before its process
+  // is. A host that holds its models in its own processes, like Ollama, joins any model block.
+  const listedOwners = new Set(modelApps.map((app) => app.name.replace(/ model$/, "")))
+  const holders = new Set(
+    [...models.values()].filter((model) => !model.pid).map((model) => model.owner),
+  )
+  const hosted = (app: AppUsage) =>
+    listedOwners.has(app.name) || (modelApps.length > 0 && holders.has(app.name))
+  const hosts = others.filter(hosted)
+  others = others.filter((app) => !hosted(app))
   const sorted = [...modelApps, ...hosts, ...others]
 
   // Columns, narrowest first to go: CPU, then GPU. Names keep at least 12 cells.
@@ -130,9 +138,18 @@ function drawProcesses(frame: Frame, rect: Rect) {
     y++
   }
 
-  const rows = Math.max(0, bottom - y - 1)
-  const shownApps = sorted.slice(0, rows)
+  // What the apps don't account for of used memory gets the last row, when the list leaves one.
+  let appsMemory = 0
+  for (const app of state.procs) {
+    appsMemory += app.memory
+  }
+  const listRows = Math.max(0, bottom - y - 1)
+  const showRest = state.mem.used > 0 && state.procs.length > 0 && sorted.length < listRows
+  const moreY = showRest ? bottom - 2 : bottom - 1
+  const shownApps = sorted.slice(0, showRest ? listRows - 1 : listRows)
+  let shownMemory = 0
   for (const app of shownApps) {
+    shownMemory += app.memory
     const gpu = Math.min(1, app.gpu)
     // A non-model app using the GPU while a model generates is taking time from it.
     const competing = !app.model && !app.system && !owners.has(app.name) && busyModel && gpu > 0.05
@@ -164,7 +181,13 @@ function drawProcesses(frame: Frame, rect: Rect) {
       { fg: app.system ? MUTED : TEXT, bold: Boolean(app.model) },
       inner,
     )
-    text(frame, after, y, suffix, { fg: FAINT }, { ...inner, columns: memX - inner.x - 1 })
+    const nameArea = { ...inner, columns: memX - inner.x - 1 }
+    const end = text(frame, after, y, suffix, { fg: FAINT }, nameArea)
+    // The app's name goes first; its containers' trouble takes what room is left.
+    const room = memX - 1 - end
+    if (app.name === "Docker VM" && containers.note && room >= 6) {
+      text(frame, end, y, truncate(` · ${containers.note}`, room), { fg: AMBER }, nameArea)
+    }
     // A model is meant to be big: only other apps get warning colors for their size.
     const memShare = app.memory / total
     const memColor = app.model ? GREEN : memShare > 0.1 ? AMBER : quit ? AMBER : BLUE
@@ -212,21 +235,32 @@ function drawProcesses(frame: Frame, rect: Rect) {
     const legend = ` ${[...marks].join(" ")} `
     text(frame, rect.x + rect.columns - legend.length - 2, rect.y, legend, { fg: AMBER }, rect)
   }
-  if (state.sortBy === "gpu" && !others.length && y < bottom - 1) {
+  if (state.sortBy === "gpu" && !others.length && y < moreY) {
     text(frame, inner.x + 2, y, "nothing else on the GPU", { fg: GREEN }, inner)
   }
 
   // Everything not listed, counted and added up the same way.
-  const unlisted = [...hidden, ...sorted.slice(shownApps.length)]
-  const unlistedMemory = unlisted.reduce((sum, app) => sum + app.memory, 0)
   text(
     frame,
     inner.x,
-    bottom - 1,
-    `+${unlisted.length} more · ${bytes(unlistedMemory)}`,
+    moreY,
+    `+${state.procs.length - shownApps.length} more · ${bytes(appsMemory - shownMemory)}`,
     { fg: FAINT },
     inner,
   )
+  // Footprints and resident sizes overlap, and the kernel, wired GPU memory and the compressor
+  // belong to no app, so what's left is a rough share rather than an exact one.
+  if (showRest) {
+    const rest = state.mem.used - appsMemory
+    text(
+      frame,
+      inner.x,
+      bottom - 1,
+      rest >= 0 ? `system & wired · ~${bytes(rest)}` : `shared, counted twice · −${bytes(-rest)}`,
+      { fg: FAINT },
+      inner,
+    )
+  }
 }
 
 export { drawProcesses }

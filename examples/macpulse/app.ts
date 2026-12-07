@@ -2,6 +2,7 @@ import { createTestApp, runApp } from "../../packages/tui/src/index.ts"
 import { FIXTURE } from "./core/fixture.ts"
 import { advance, every } from "./core/scheduler.ts"
 import { sampleCloud, SHOW_CLOUD } from "./sources/cloud.ts"
+import { sampleDocker } from "./sources/docker.ts"
 import { sampleModels } from "./sources/models/discover.ts"
 import { sampleProcesses } from "./sources/processes.ts"
 import { saveSpeeds } from "./sources/speed.ts"
@@ -23,6 +24,14 @@ import { view } from "./ui/view.ts"
 // macpulse: a live look at this Mac. CPU per core, GPU from the accelerator's own counters,
 // memory, power, network, the busiest processes, and a few facts worked out from it all.
 
+/** Frames a second, from MACPULSE_FPS: 30 unless set, and kept between 5 and 60. */
+function fpsOf(value: string | undefined) {
+  const fps = Math.round(Number(value))
+  return value?.trim() && Number.isFinite(fps) ? Math.min(60, Math.max(5, fps)) : 30
+}
+
+const FPS = fpsOf(process.env.MACPULSE_FPS)
+
 /** Starts every sampler, in the order they first run. */
 function start() {
   void readInfo()
@@ -32,6 +41,7 @@ function start() {
   })
   every(2000, samplePower)
   every(2000, sampleProcesses)
+  every(2000, sampleDocker)
   every(3000, sampleClients)
   watchFootprints()
   watchSensors()
@@ -52,7 +62,7 @@ function main() {
   // MACPULSE_SNAPSHOT=1 prints one screen as text after a few samples, without a terminal.
   if (process.env.MACPULSE_SNAPSHOT) {
     const app = createTestApp({
-      fps: 30,
+      fps: FPS,
       view,
       keys,
       columns: Number(process.env.COLUMNS ?? 140),
@@ -93,7 +103,7 @@ function main() {
       }
     }, 100).unref()
   }
-  runApp({ fps: 30, view, keys })
+  runApp({ fps: FPS, view, keys })
 }
 
-export { main, start }
+export { fpsOf, main, start }
