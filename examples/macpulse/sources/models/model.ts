@@ -149,4 +149,31 @@ function flagOf(args: string[], ...names: string[]) {
   return at >= 0 ? (args[at + 1] ?? "") : ""
 }
 
-export { flagOf, installed, type LocalModel, models, newModel, ownerOf, pick, shards, shortOwner }
+/**
+ * How to reach one engine's models: where requests go, under what name, and with what key. Each
+ * engine's file has one; access.ts picks the one a model needs.
+ */
+interface EngineAdapter {
+  /** The engine or app it speaks for. */
+  name: string
+  serves: (model: LocalModel) => boolean
+  /** The base of its OpenAI-style API, like `http://127.0.0.1:8080/v1`; "" when it takes none. */
+  api: (model: LocalModel) => string
+  /** What to call the model in a request; "" to let the server use the one it has loaded. */
+  requestName: (model: LocalModel) => string
+  /** The headers that carry its key, when it wants one. A key never goes in a URL or arguments. */
+  headers: (model: LocalModel) => Promise<Record<string, string>>
+}
+
+export {
+  type EngineAdapter,
+  flagOf,
+  installed,
+  type LocalModel,
+  models,
+  newModel,
+  ownerOf,
+  pick,
+  shards,
+  shortOwner,
+}

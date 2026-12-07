@@ -2,7 +2,7 @@ import { now } from "../../core/clock.ts"
 import { json } from "../../core/format.ts"
 import { readSecret, request, runSecret } from "../../core/io.ts"
 import { mac } from "../../core/state.ts"
-import { installed, type LocalModel, models, newModel } from "./model.ts"
+import { type EngineAdapter, installed, type LocalModel, models, newModel } from "./model.ts"
 
 // oMLX: its server renames itself `omlx-server`, so its arguments name no model. It says what it has
 // loaded at /v1/models/status, on the host and port in its settings, to whoever has its API key.
@@ -129,4 +129,20 @@ async function sampleOmlx() {
   }
 }
 
-export { omlx, sampleOmlx }
+/** oMLX's models, on the host and port in its settings, with its API key. */
+const omlxAdapter: EngineAdapter = {
+  name: "oMLX",
+  serves: (model) => model.id.startsWith("omlx:") && model.id !== "omlx:",
+  api: (model) => (model.endpoint ? `${model.endpoint}/v1` : ""),
+  requestName: (model) => model.id.slice("omlx:".length),
+  headers: async () => {
+    const key = await omlxApiKey(omlxSettings())
+    const headers: Record<string, string> = {}
+    if (key) {
+      headers.authorization = `Bearer ${key}`
+    }
+    return headers
+  },
+}
+
+export { omlx, omlxAdapter, sampleOmlx }

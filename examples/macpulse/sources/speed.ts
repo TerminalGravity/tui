@@ -112,4 +112,4 @@ function slowdowns(model: LocalModel, depth: number, usual: number) {
   return reasons
 }
 
-export { saveRun, saveSpeeds, slowdowns, speedStats }
+export { saveRun, saveSpeeds, slowdowns, speedKey, speeds, speedStats }

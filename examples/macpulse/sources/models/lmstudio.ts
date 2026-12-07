@@ -1,7 +1,7 @@
 import { json } from "../../core/format.ts"
 import { run } from "../../core/io.ts"
 import { mac } from "../../core/state.ts"
-import { models, newModel } from "./model.ts"
+import { type EngineAdapter, models, newModel } from "./model.ts"
 
 const LMS = `${mac.home}/.lmstudio/bin/lms`
 
@@ -51,4 +51,16 @@ async function sampleLmStudio() {
   }
 }
 
-export { LMS, sampleLmStudio }
+// LM Studio's local server, where it listens unless told otherwise.
+const LMS_SERVER = "http://127.0.0.1:1234"
+
+/** LM Studio's models, asked for by the identifier `lms ps` gave. */
+const lmStudioAdapter: EngineAdapter = {
+  name: "LM Studio",
+  serves: (model) => model.id.startsWith("lms:"),
+  api: () => `${LMS_SERVER}/v1`,
+  requestName: (model) => model.id.slice("lms:".length),
+  headers: () => Promise.resolve({}),
+}
+
+export { LMS, lmStudioAdapter, sampleLmStudio }

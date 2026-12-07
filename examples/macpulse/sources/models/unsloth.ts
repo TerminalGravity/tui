@@ -1,7 +1,7 @@
 import { json } from "../../core/format.ts"
 import { run } from "../../core/io.ts"
 import { mac } from "../../core/state.ts"
-import { models, newModel } from "./model.ts"
+import { type EngineAdapter, models, newModel } from "./model.ts"
 
 // Unsloth Studio: its health says whether it's serving, without a login. Fine-tuning runs leave a
 // Hugging Face trainer_state.json in each checkpoint, read straight off disk.
@@ -66,4 +66,13 @@ async function sampleUnsloth() {
   )
 }
 
-export { sampleUnsloth, unsloth }
+/** An Unsloth Studio fine-tune in training: watched, not asked. Studio's served models are llama.cpp's. */
+const unslothAdapter: EngineAdapter = {
+  name: "Unsloth Studio",
+  serves: (model) => model.engine === "Unsloth",
+  api: () => "",
+  requestName: (model) => model.name,
+  headers: () => Promise.resolve({}),
+}
+
+export { sampleUnsloth, unsloth, unslothAdapter }

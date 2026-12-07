@@ -3,7 +3,15 @@ import { json } from "../../core/format.ts"
 import { readSecret, request, run } from "../../core/io.ts"
 import { pushHistory, state } from "../../core/state.ts"
 import { saveRun } from "../speed.ts"
-import { flagOf, type LocalModel, models, newModel, ownerOf, shards } from "./model.ts"
+import {
+  type EngineAdapter,
+  flagOf,
+  type LocalModel,
+  models,
+  newModel,
+  ownerOf,
+  shards,
+} from "./model.ts"
 
 const llamaKeys = new Map<string, string>()
 
@@ -63,11 +71,18 @@ async function openLlama(id: string, pid: number, args: string[]) {
 }
 
 // Asked with fetch, so a key never sits in a process's arguments for `ps` to show.
-function llamaGet(model: LocalModel, path: string) {
+// The key it was started with, from its --api-key-file.
+function llamaHeaders(model: LocalModel) {
   const key = llamaKeys.get(model.id)
-  return request(`${model.endpoint}${path}`, {
-    headers: key ? { authorization: `Bearer ${key}` } : {},
-  })
+  const headers: Record<string, string> = {}
+  if (key) {
+    headers.authorization = `Bearer ${key}`
+  }
+  return headers
+}
+
+function llamaGet(model: LocalModel, path: string) {
+  return request(`${model.endpoint}${path}`, { headers: llamaHeaders(model) })
 }
 
 async function pollLlama(model: LocalModel) {
@@ -172,4 +187,13 @@ async function pollLlama(model: LocalModel) {
   model.last = { predicted, prompt, at }
 }
 
-export { openLlama, pollLlama }
+/** A llama-server found by its arguments, whichever app started it. */
+const llamaAdapter: EngineAdapter = {
+  name: "llama.cpp",
+  serves: (model) => model.id.startsWith("llama:"),
+  api: (model) => (model.endpoint ? `${model.endpoint}/v1` : ""),
+  requestName: (model) => model.name,
+  headers: (model) => Promise.resolve(llamaHeaders(model)),
+}
+
+export { llamaAdapter, openLlama, pollLlama }

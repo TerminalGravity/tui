@@ -2,7 +2,7 @@ import { now } from "../../core/clock.ts"
 import { FIXTURE } from "../../core/fixture.ts"
 import { bytes, compactDuration, json } from "../../core/format.ts"
 import { run } from "../../core/io.ts"
-import { models, newModel } from "./model.ts"
+import { type EngineAdapter, models, newModel } from "./model.ts"
 
 const OLLAMA = `http://${((FIXTURE ? "" : process.env.OLLAMA_HOST) || "127.0.0.1:11434").replace(/^https?:\/\//, "")}`
 
@@ -80,4 +80,13 @@ async function sampleOllama() {
   }
 }
 
-export { OLLAMA, sampleOllama }
+/** Ollama's own models, even one that runs in a llama-server of its own: Ollama is asked. */
+const ollamaAdapter: EngineAdapter = {
+  name: "Ollama",
+  serves: (model) => model.owner === "Ollama",
+  api: () => `${OLLAMA}/v1`,
+  requestName: (model) => model.name,
+  headers: () => Promise.resolve({}),
+}
+
+export { OLLAMA, ollamaAdapter, sampleOllama }
