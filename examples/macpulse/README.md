@@ -36,9 +36,9 @@ Sources sample the Mac and write what they find into shared state. Panels read t
 - `models/llama.ts`, `ollama.ts`, `lmstudio.ts`, `omlx.ts`, `mlx.ts` and `unsloth.ts` each read one engine and define its adapter.
 - `models/status.ts` says whether a model is generating, reading a prompt or idle.
 - `models/access.ts` is the model access layer described below.
-- `tracing/clients.ts` finds who has a connection open to each model, one hop through an app's own server.
+- `tracing/clients.ts` finds who has a connection open to each model, one hop through an app's own server, and names an app's web view as its window.
 - `tracing/containers.ts` maps Docker containers to the ports they call and to the app that ran `docker run --name`.
-- `tracing/jobs.ts` reads a container's progress, time left and stalls from its log.
+- `tracing/jobs.ts` reads a container's progress, time left and stalls from its log, or counts the results file it writes in a mounted folder when the log has no progress line.
 - `speed.ts` saves each finished run's speed and compares the current speed with the model's history.
 - `cloud.ts` reads Claude Code and Codex session logs; its panel is off for now.
 - `trouble.ts` decides when to warn, and what to suggest.

@@ -5,7 +5,8 @@ import { jobs, readJob } from "./jobs.ts"
 
 const containers = { at: 0, byPort: new Map<number, string[]>() }
 
-// Each container's progress is the last "done/total" its log printed, like a batch's "175/786".
+// Each container's progress is the last "done/total" its log printed, like a batch's "175/786",
+// or else the results it has written; jobs.ts reads both.
 async function sampleContainers() {
   containers.at = now()
   containers.byPort.clear()
@@ -54,6 +55,10 @@ async function sampleContainers() {
       at: 0,
       pace: 0,
       gap: 0,
+      results: "",
+      mounts: null,
+      size: 0,
+      searched: 0,
     }
     job.by = launchers.get(name) || job.by
     jobs.set(name, job)

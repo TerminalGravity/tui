@@ -292,3 +292,149 @@ test("a host app isn't indented until its model's row is listed above it", () =>
     state.procs = sampled
   }
 })
+
+// Tracing, against the tracing fixture: a made-up Mac whose Unsloth Studio models are locked, with
+// two graders writing results files and Studio's own window calling its server. Modules read a
+// fixture once, so each probe runs macpulse in a process of its own and prints what it found.
+const tracing = join(root, "examples/macpulse/fixtures/tracing")
+
+function modulePath(path: string) {
+  return JSON.stringify(join(root, path))
+}
+
+function probe(body: string) {
+  const script = `
+    const { createTestApp } = await import(${modulePath("packages/tui/src/index.ts")})
+    const { start } = await import(${modulePath("examples/macpulse/app.ts")})
+    const { advance } = await import(${modulePath("examples/macpulse/core/scheduler.ts")})
+    const { listModels } = await import(${modulePath("examples/macpulse/sources/models/access.ts")})
+    const { pick } = await import(${modulePath("examples/macpulse/sources/models/model.ts")})
+    const { statusOf } = await import(${modulePath("examples/macpulse/sources/models/status.ts")})
+    const { clientsOf } = await import(${modulePath("examples/macpulse/sources/tracing/clients.ts")})
+    const { jobs, jobStalled } = await import(${modulePath("examples/macpulse/sources/tracing/jobs.ts")})
+    const { keys } = await import(${modulePath("examples/macpulse/ui/keys.ts")})
+    const { view } = await import(${modulePath("examples/macpulse/ui/view.ts")})
+    start()
+    await advance(6500)
+    const model = (name) => listModels().find((candidate) => candidate.name === name)
+    const screen = () => {
+      const app = createTestApp({ fps: 30, view, keys, columns: 200, rows: 56 })
+      app.advance(100)
+      return app.screen()
+    }
+    const result = await (async () => { ${body} })()
+    console.log(JSON.stringify(result))
+    process.exit(0)
+  `
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    env: { PATH: process.env.PATH, MACPULSE_FIXTURE: tracing },
+    encoding: "utf8",
+  })
+  assert.equal(run.stderr, "")
+  return JSON.parse(run.stdout) as Record<string, unknown>
+}
+
+test("a locked model is busy by its GPU share, and its open connections are counted", () => {
+  const found = probe(`
+    const coder = model("lab-coder-7b")
+    return {
+      locked: coder.locked,
+      status: statusOf(coder)[0],
+      lines: screen().filter((line) => line.includes("activity ")),
+    }
+  `)
+  assert.equal(found.locked, true)
+  assert.equal(found.status, "busy")
+  assert.deepEqual(
+    (found.lines as string[]).map((line) => line.match(/activity [^│]*?(?= {2}|│)/)?.[0]),
+    ["activity busy · 6 connections open · GPU 60% · no stats without its key"],
+  )
+})
+
+test("a locked model with nothing connected and a quiet GPU is idle", () => {
+  const found = probe(`
+    const embed = model("lab-embed-small")
+    pick.id = embed.id
+    pick.manual = true
+    return {
+      locked: embed.locked,
+      status: statusOf(embed)[0],
+      lines: screen().filter((line) => line.includes("activity ") || line.includes("connected ")),
+    }
+  `)
+  assert.equal(found.locked, true)
+  assert.equal(found.status, "idle")
+  const lines = found.lines as string[]
+  assert.ok(lines.some((line) => line.includes("connected no one")))
+  assert.ok(lines.some((line) => line.includes("activity idle · no connections · no stats")))
+})
+
+test("a job without done/total in its log counts the lines of its newest results file", () => {
+  const found = probe(`
+    const job = jobs.get("grade-a")
+    return { ...job, stalled: jobStalled(job), screen: screen() }
+  `)
+  // The run-0519 file is older than the container, so only run-0520 counts.
+  assert.equal(found.results, "/Users/sam/evals/grade-a/run-0520/results.jsonl")
+  assert.deepEqual(found.mounts, ["/Users/sam/evals/grade-a"])
+  assert.equal(found.done, 41)
+  assert.equal(found.total, 0)
+  assert.equal(found.started, Date.parse("2026-05-20T09:30:00Z"))
+  assert.equal(found.at, Date.parse("2026-05-20T09:59:48Z"))
+  assert.equal(found.stalled, 0)
+  assert.ok(
+    (found.screen as string[]).some((line) =>
+      line.includes("41 done · last result 18s ago · results.jsonl"),
+    ),
+  )
+})
+
+test("a results file not written for well past its usual wait is stalled", () => {
+  const found = probe(`
+    const job = jobs.get("grade-b")
+    return { ...job, stalled: jobStalled(job), screen: screen() }
+  `)
+  // A newer *.jsonl outside its mounts is never read.
+  assert.equal(found.results, "/Users/sam/evals/grade-b/run-0520/results.jsonl")
+  assert.equal(found.done, 40)
+  // Forty results in the 41 minutes since 09:00, the last at 09:41; the clock reads 10:00:06.5.
+  assert.equal(found.gap, 61.5)
+  assert.equal(found.stalled, 1146.5)
+  const lines = found.screen as string[]
+  assert.ok(lines.some((line) => line.includes("40 done · no new result for 19m")))
+  assert.ok(lines.some((line) => line.includes("stuck? it usually writes a result every 1m")))
+})
+
+test("a web view is named for the app responsible for it, as its window when that's the server's", () => {
+  const found = probe(`return { clients: clientsOf(model("lab-coder-7b")) }`)
+  // Studio's window calls Studio's server; Quill Notes' web view calls the model; one web view
+  // with no app responsible for it stays WebKit.
+  assert.equal(
+    found.clients,
+    "grade-a (Grader) via Unsloth Studio ×2, grade-b (Grader) via Unsloth Studio, Unsloth Studio window, Quill Notes, WebKit",
+  )
+})
+
+test("the models panel lists jobs busiest first and says its counts are connections", () => {
+  const found = probe(`return { screen: screen() }`)
+  const lines = found.screen as string[]
+  const a = lines.findIndex((line) => line.includes("▶ grade-a"))
+  const b = lines.findIndex((line) => line.includes("▶ grade-b"))
+  assert.ok(a > 0 && b > a, "grade-a, with two connections, comes before grade-b")
+  assert.ok(lines.some((line) => line.includes("connected grade-a (Grader) via Unsloth Studio ×2")))
+})
+
+test("macpulse draws the tracing fixture's screen, cell for cell", () => {
+  const result = spawnSync(process.execPath, [join(root, "examples/macpulse.ts")], {
+    env: {
+      PATH: process.env.PATH,
+      MACPULSE_SNAPSHOT: "1",
+      MACPULSE_FIXTURE: tracing,
+      COLUMNS: "200",
+      LINES: "56",
+    },
+    encoding: "utf8",
+  })
+  assert.equal(result.stderr, "")
+  assert.equal(result.stdout, readFileSync(join(tracing, "screen.txt"), "utf8"))
+})

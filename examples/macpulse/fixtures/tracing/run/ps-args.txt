@@ -1,0 +1,23 @@
+    0  2-01:00:00   6.0     20480 kernel_task
+    1  2-01:00:00   0.3     14000 /sbin/launchd
+  310  2-01:00:00   1.1    120000 /usr/libexec/logd
+  401  2-01:00:00   5.5    480000 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 1500  2-01:00:00   2.0    300000 /Applications/Docker.app/Contents/MacOS/com.docker.backend run
+ 1510  2-01:00:00   0.5     80000 /Applications/Docker.app/Contents/MacOS/com.docker.virtualization
+ 1520  2-01:00:00  24.0   3800000 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 2000    01:40:00   2.5    240000 /Applications/Unsloth.app/Contents/MacOS/unsloth-studio
+ 2010    01:39:58   0.8     60000 /System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking
+ 2011    01:39:58   3.0    310000 /System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent
+ 2020  1-03:00:00   0.4     52000 /System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking
+ 2030  1-03:00:00   0.2     41000 /System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking
+ 2100    01:39:55   3.8    820000 /Users/sam/.unsloth/studio/venv/bin/python3 /Users/sam/.unsloth/studio/venv/bin/unsloth studio --api-only -H 127.0.0.1 -p 8888
+ 2201    01:10:00 240.0   5200000 /Users/sam/.unsloth/llama.cpp/build/bin/llama-server --model /Users/sam/.unsloth/models/lab-coder-7b-Q4_K_M.gguf --alias lab-coder-7b-Q4_K_M --host 127.0.0.1 --port 8081 --ctx-size 16384 --flash-attn on --api-key-file /Users/sam/.unsloth/studio/auth/llama_key_lab01
+ 2202    01:05:00   0.1    700000 /Users/sam/.unsloth/llama.cpp/build/bin/llama-server --model /Users/sam/.unsloth/models/lab-embed-small-F16.gguf --alias lab-embed-small-F16 --host 127.0.0.1 --port 8082 --embedding --api-key-file /Users/sam/.unsloth/studio/auth/llama_key_lab02
+ 3000  1-03:00:00   1.5    300000 /Applications/Grader.app/Contents/MacOS/Grader
+ 3010    00:30:02   0.1     30000 /usr/local/bin/docker run --rm --name grade-a -v /Users/sam/evals/grade-a:/out -e API_BASE=http://host.docker.internal:8888/v1 grader:latest
+ 3011    01:00:02   0.1     30000 /usr/local/bin/docker run --rm --name grade-b -v /Users/sam/evals/grade-b:/out -e API_BASE=http://host.docker.internal:8889/v1 grader:latest
+ 3300  1-03:00:00   1.2    260000 /Applications/Quill Notes.app/Contents/MacOS/Quill Notes
+ 4000  2-01:00:00   0.8    150000 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+ 4100  2-01:00:00   0.0      6000 -zsh
+ 4242  2-01:00:00   5.0    120000 node examples/macpulse.ts
+ 4300  2-01:00:00   0.0      2100 ps

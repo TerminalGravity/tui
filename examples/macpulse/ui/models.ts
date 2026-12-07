@@ -10,10 +10,10 @@ import { localTime } from "../core/clock.ts"
 import { bytes, compactDuration, monthDay, pad, short, tokens } from "../core/format.ts"
 import { AMBER, FAINT, GREEN, MUTED, TEAL, TEXT, VIOLET } from "../core/theme.ts"
 import { installed, models, pick, shortOwner } from "../sources/models/model.ts"
-import { statusOf } from "../sources/models/status.ts"
+import { gpuOf, openOf, statusOf } from "../sources/models/status.ts"
 import { slowdowns, speedStats } from "../sources/speed.ts"
 import { clientsOf } from "../sources/tracing/clients.ts"
-import { jobLeft, jobsOf, jobStalled } from "../sources/tracing/jobs.ts"
+import { jobLeft, jobSilent, jobsOf, jobStalled } from "../sources/tracing/jobs.ts"
 import { label, meterRow, panel } from "./widgets.ts"
 
 function drawModels(frame: Frame, rect: Rect) {
@@ -150,9 +150,11 @@ function drawModels(frame: Frame, rect: Rect) {
     model.uptime ? `up ${compactDuration(model.uptime)}` : "",
   ]
   text(frame, inner.x, y++, setup.filter(Boolean).join(" · "), { fg: FAINT }, inner)
+  // Each caller's count is its open connections, to the model or to the app server in front of it.
+  // A connection stays open between requests, so it isn't a request.
   const users = clientsOf(model)
-  label(frame, inner.x, y++, "used by", users || "no one connected", inner, users ? TEXT : FAINT)
-  // A batch job working the model: who started it, and how far it has got.
+  label(frame, inner.x, y++, "connected", users || "no one", inner, users ? TEXT : FAINT)
+  // A batch job working the model, busiest first: who started it, and how far it has got.
   for (const job of jobsOf(model)) {
     if (y >= bottom - 3) {
       break
@@ -190,6 +192,22 @@ function drawModels(frame: Frame, rect: Rect) {
           inner,
         )
       }
+    } else if (job.results) {
+      // Counted from its results file: how many so far, and how long since the last.
+      const stalled = jobStalled(job)
+      const value = `${job.done ? `${job.done} done · ` : ""}${stalled ? `no new result for ${compactDuration(stalled)}` : `last result ${compactDuration(jobSilent(job))} ago`}`
+      const end = text(frame, inner.x + 2, y, value, { fg: stalled ? AMBER : TEAL }, inner)
+      text(frame, end, y++, ` · ${job.results.split("/").pop()}`, { fg: FAINT }, inner)
+      if (stalled && job.gap && y < bottom - 3) {
+        text(
+          frame,
+          inner.x + 2,
+          y++,
+          `stuck? it usually writes a result every ${compactDuration(job.gap)}; check its longest generations`,
+          { fg: AMBER },
+          inner,
+        )
+      }
     }
   }
   if (model.notes.length) {
@@ -218,7 +236,27 @@ function drawModels(frame: Frame, rect: Rect) {
     const live = model.rate > 0
     const speed = live ? model.rate : average
     let x = inner.x
-    if (live || model.metrics.size) {
+    if (model.locked) {
+      // Without its stats, what can be seen: the GPU it's using and the connections held open.
+      const gpu = gpuOf(model)
+      const open = openOf(model)
+      const [status] = statusOf(model)
+      const parts = [
+        status === "connected" ? "idle?" : status,
+        open ? `${open} connection${open > 1 ? "s" : ""} open` : "no connections",
+        gpu >= 0.005 ? `GPU ${(gpu * 100).toFixed(0)}%` : open ? "GPU quiet" : "",
+        "no stats without its key",
+      ]
+      x = label(
+        frame,
+        x,
+        y,
+        "activity",
+        parts.filter(Boolean).join(" · "),
+        inner,
+        status === "busy" ? GREEN : MUTED,
+      )
+    } else if (live || model.metrics.size) {
       x = label(
         frame,
         x,
@@ -231,17 +269,7 @@ function drawModels(frame: Frame, rect: Rect) {
     } else {
       x = model.lastRate
         ? label(frame, x, y, "last speed", `${model.lastRate.toFixed(1)} tok/s`, inner, GREEN)
-        : model.locked
-          ? label(
-              frame,
-              x,
-              y,
-              "speed",
-              "unknown · its stats need the key it was started with",
-              inner,
-              MUTED,
-            )
-          : label(frame, x, y, "speed", "— no tokens yet", inner, MUTED)
+        : label(frame, x, y, "speed", "— no tokens yet", inner, MUTED)
     }
     const prefill = model.prefill > 0 ? model.prefill : prefillAverage
     if (prefill) {
@@ -368,7 +396,7 @@ function drawModels(frame: Frame, rect: Rect) {
   const running = metric("requests_processing")
   const queued = metric("requests_deferred")
   const session = model.metrics.size
-    ? `session ${short(fresh + reused)} in · ${short(out)} out${running || queued ? ` · ${running} running, ${queued} queued` : ""}`
+    ? `session ${short(fresh + reused)} in · ${short(out)} out${running || queued ? ` · ${running} requests running, ${queued} queued` : ""}`
     : shelf
       ? `installed · ${shelf}`
       : ""
