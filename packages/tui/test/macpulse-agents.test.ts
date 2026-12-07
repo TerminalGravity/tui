@@ -208,17 +208,18 @@ test("session names fold into ranges", () => {
 })
 
 test("the apps panel lists agent-browser's sessions under it, by agent and project", () => {
-  const lines = screen().map((line) => line.slice(0, 62).trimEnd())
+  // Each row up to the apps panel's right border, wherever the layout puts it.
+  const lines = screen().map((line) => line.slice(0, line.indexOf("││") + 2).replace(/([^\s│]) {2,}/g, "$1  "))
   const at = lines.findIndex((line) => line.includes("agent-browser · 5 sessions"))
   assert.ok(at > 0, "the agent-browser row is on screen")
   assert.deepEqual(lines.slice(at, at + 7), [
-    "│  agent-browser · 5 sessions              2.6 GB    ·  64%││",
-    "│    └ Claude Code (bg) · fix-login · 3    1.5 GB    ·  38%││",
-    "│      smoke-0…2                                           ││",
-    "│    └ Claude Code · acme/widgets · 1      527 MB    ·  13%││",
-    "│      default                                             ││",
-    "│    └ Codex · labs/site-audit · 1         527 MB    ·  13%││",
-    "│      audit                                               ││",
+    "│  agent-browser · 5 sessions  2.6 GB  ·  64%││",
+    "│    └ Claude Code (bg) · widgets · fix-login · 3  1.5 GB  ·  38%││",
+    "│      smoke-0…2  ││",
+    "│    └ Claude Code · acme/widgets · 1  527 MB  ·  13%││",
+    "│      default  ││",
+    "│    └ Codex · labs/site-audit · 1  527 MB  ·  13%││",
+    "│      audit  ││",
   ])
 })
 
