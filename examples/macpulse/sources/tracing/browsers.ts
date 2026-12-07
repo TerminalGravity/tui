@@ -47,6 +47,8 @@ const browsers = {
   memory: 0,
   /** Each agent and project's sessions, the biggest first. */
   groups: [] as BrowserGroup[],
+  /** A running daemon's binary, to close sessions the way agent-browser does. */
+  binary: "",
 }
 
 /**
@@ -109,6 +111,7 @@ async function sampleBrowsers(procs: BrowserProcess[], argsOf: (pid: number) => 
     }
   }
   browsers.sessions = daemons.length
+  browsers.binary = daemons[0]?.path ?? ""
   browsers.memory = memory
   browsers.groups = [...groups.values()].toSorted(
     (a, b) => b.memory - a.memory || a.agent.localeCompare(b.agent),

@@ -471,3 +471,22 @@ test("an engine without an unload, or a server without a pid, says why it can't"
   assert.equal(result.ok, false)
   assert.deepEqual(effects.recorded, [])
 })
+
+test("mp free closes agents' browsers session by session, saying whose they are", () => {
+  const agentBrowser = join(root, "examples/macpulse/fixtures/agent-browser")
+  const { code, stdout, stderr, recorded } = mp(agentBrowser, ["free"], {
+    MP_PRESS: "space enter enter",
+  })
+  assert.equal(code, 0)
+  assert.equal(stderr, "")
+  assert.ok(stdout.includes("Quit        agent-browser · 5 sessions for Claude Code (bg), Claude Code,"))
+  assert.ok(stdout.includes("✓ recorded, not run: close 5 agent-browser sessions"))
+  // Each session is closed by agent-browser itself; no browser or daemon is signalled.
+  assert.deepEqual(
+    recorded.map((action) => [action.kind, (action.args as string[] | undefined)?.join(" ")]),
+    ["smoke-0", "smoke-1", "smoke-2", "default", "audit"].map((session) => [
+      "run",
+      `--session ${session} close`,
+    ]),
+  )
+})

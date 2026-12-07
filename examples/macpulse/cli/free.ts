@@ -4,6 +4,7 @@ import { bytes } from "../core/format.ts"
 import { type AppUsage, info, state } from "../core/state.ts"
 import { quitWorthy } from "../sources/processes.ts"
 import { quitApp, quittable } from "../sources/quit.ts"
+import { browsers } from "../sources/tracing/browsers.ts"
 import { sampleMemory } from "../sources/system/memory.ts"
 import {
   ask,
@@ -29,7 +30,12 @@ function freeMemory() {
   return Math.max(0, info.memory - state.mem.used)
 }
 
+// Agents' browsers say whose they are, since closing them stops that agent's work.
 function label(app: AppUsage) {
+  if (app.name === "agent-browser" && browsers.sessions) {
+    const agents = [...new Set(browsers.groups.map((group) => group.agent))].join(", ")
+    return `agent-browser · ${browsers.sessions} sessions${agents ? ` for ${agents}` : ""}`
+  }
   return app.count > 1 ? `${app.name} ×${app.count}` : app.name
 }
 
