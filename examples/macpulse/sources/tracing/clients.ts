@@ -6,6 +6,50 @@ import { appOfPid } from "../processes.ts"
 import { containers, sampleContainers } from "./containers.ts"
 import { isJob, jobs } from "./jobs.ts"
 
+// A web view's networking and content processes are launchd's children, named only WebKit. The
+// app they work for is the one macOS holds responsible for them, which only a private libsystem
+// call says; without it they stay WebKit.
+const RESPONSIBLE = `import Darwin
+typealias Call = @convention(c) (Int32) -> Int32
+if let symbol = dlsym(dlopen(nil, RTLD_NOW), "responsibility_get_pid_responsible_for_pid") {
+  let call = unsafeBitCast(symbol, to: Call.self)
+  for arg in CommandLine.arguments.dropFirst() { print(arg, call(Int32(arg) ?? 0)) }
+}`
+
+const responsible = new Map<number, number>()
+
+async function askResponsible(pids: number[]) {
+  const asking = pids.filter((pid) => !responsible.has(pid))
+  if (asking.length) {
+    const out = await run("swift", ["-e", RESPONSIBLE, ...asking.map(String)])
+    for (const pid of asking) {
+      responsible.set(pid, 0)
+    }
+    for (const line of out.split("\n")) {
+      const [pid = 0, owner = 0] = line.trim().split(" ").map(Number)
+      if (responsible.has(pid) && owner > 0 && owner !== pid) {
+        responsible.set(pid, owner)
+      }
+    }
+  }
+  for (const pid of responsible.keys()) {
+    if (!pids.includes(pid)) {
+      responsible.delete(pid)
+    }
+  }
+}
+
+/** A caller's name; a web view is named for its app, and for its window when that's the server's. */
+function callerName(pid: number, server: string) {
+  const app = appOfPid.get(pid) ?? `pid ${pid}`
+  if (app !== "WebKit") {
+    return app
+  }
+  const by = responsible.get(pid) ?? 0
+  const owner = by ? (appOfPid.get(by) ?? "") : ""
+  return !owner || owner === "WebKit" ? app : owner === server ? `${owner} window` : owner
+}
+
 // Who is talking to each model: the processes with a connection open to its port. When that's an
 // app's own server, like Unsloth Studio's, the requests come from whoever talks to that server.
 // A container's requests arrive through Docker's process, so the container is found by the port
@@ -38,6 +82,9 @@ async function sampleClients() {
       links.push({ pid, port: Number(name.split(":").pop()) })
     }
   }
+  await askResponsible([
+    ...new Set(links.map((link) => link.pid).filter((one) => appOfPid.get(one) === "WebKit")),
+  ])
   const callers = (port: number, except: number) =>
     links.filter((link) => link.port === port && link.pid !== except && link.pid !== SELF)
   let docker = false
@@ -47,7 +94,7 @@ async function sampleClients() {
     const counts = new Map<string, number>()
     const add = (who: string) => counts.set(who, (counts.get(who) ?? 0) + 1)
     for (const client of new Set(callers(port, owner).map((link) => link.pid))) {
-      const app = appOfPid.get(client) ?? `pid ${client}`
+      const app = callerName(client, held[0]?.owner ?? "")
       // One hop back through an app's own server, to whoever it's serving.
       const upstream = [...new Set(listening.get(client) ?? [])].flatMap((open) =>
         callers(open, client).map((caller) => ({ caller, open })),
@@ -60,12 +107,18 @@ async function sampleClients() {
         }
       }
       for (const { caller, open } of upstream) {
-        const from = appOfPid.get(caller.pid) ?? `pid ${caller.pid}`
+        const from = callerName(caller.pid, app)
         const inDocker = /docker/i.test(from)
         docker ||= inDocker
         const container = inDocker ? containers.byPort.get(open)?.join("+") : ""
         const by = container ? jobs.get(container)?.by : ""
-        add(`${container ? `${container}${by ? ` (${by})` : ""}` : from} via ${app}`)
+        add(
+          container
+            ? `${container}${by ? ` (${by})` : ""} via ${app}`
+            : from === `${app} window`
+              ? from
+              : `${from} via ${app}`,
+        )
       }
     }
     for (const model of held) {
