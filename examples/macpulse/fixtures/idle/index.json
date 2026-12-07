@@ -1,0 +1,91 @@
+{
+  "clock": "2026-03-14T15:00:00Z",
+  "utcOffset": 0,
+  "pid": 4242,
+  "host": {
+    "hostname": "studio-mac.local",
+    "home": "/Users/demo",
+    "chip": "Apple M4 Max",
+    "memory": 68719476736,
+    "uptime": 273600,
+    "loadavg": [7.82, 6.41, 5.97],
+    "cores": [0.12, 0.09, 0.15, 0.11, 0.82, 0.77, 0.91, 0.64, 0.58, 0.71, 0.45, 0.39, 0.52, 0.33]
+  },
+  "run": {
+    "sw_vers -productVersion": "../demo/run/sw_vers-version.txt",
+    "sw_vers -buildVersion": "../demo/run/sw_vers-build.txt",
+    "sysctl -n hw.model": "../demo/run/hw-model.txt",
+    "system_profiler SPDisplaysDataType SPHardwareDataType": "../demo/run/system_profiler.txt",
+    "sysctl hw.perflevel0.name hw.perflevel0.logicalcpu hw.perflevel1.name hw.perflevel1.logicalcpu": "../demo/run/perflevels.txt",
+    "sysctl -n iogpu.wired_limit_mb": "../demo/run/wired-limit.txt",
+    "swift -e import Metal; print(MTLCreateSystemDefaultDevice()?.recommendedMaxWorkingSetSize ?? 0)": "../demo/run/metal-working-set.txt",
+    "ioreg -r -d 1 -c IOAccelerator": "../demo/run/ioreg-accelerator.txt",
+    "vm_stat": "../demo/run/vm_stat.txt",
+    "sysctl -n vm.swapusage": "../demo/run/swapusage.txt",
+    "sysctl -n kern.memorystatus_vm_pressure_level": "../demo/run/pressure.txt",
+    "netstat -ibn": [
+      "../demo/run/netstat-0.txt",
+      "../demo/run/netstat-1.txt",
+      "../demo/run/netstat-2.txt",
+      "../demo/run/netstat-3.txt",
+      "../demo/run/netstat-4.txt",
+      "../demo/run/netstat-5.txt",
+      "../demo/run/netstat-6.txt",
+      "../demo/run/netstat-7.txt"
+    ],
+    "ioreg -rn AppleSmartBattery": "../demo/run/battery.txt",
+    "pmset -g": "../demo/run/pmset.txt",
+    "notifyutil -g com.apple.system.thermalpressurelevel": "../demo/run/thermal.txt",
+    "ps -Ao pid=,ppid=,pcpu=,rss=,comm=": "../demo/run/ps-comm.txt",
+    "ps -Ao pid=,etime=,pcpu=,rss=,args=": "../demo/run/ps-args.txt",
+    "ioreg -r -c AGXDeviceUserClient -l": [
+      "../demo/run/agx-clients-0.txt",
+      "../demo/run/agx-clients-1.txt",
+      "../demo/run/agx-clients-2.txt",
+      "../demo/run/agx-clients-3.txt"
+    ],
+    "lsof -nP -iTCP -FpnT": "../demo/run/lsof.txt",
+    "docker ps -q": "run/docker-ps.txt",
+    "docker inspect --format {{.Name}} {{.Created}} {{range .Config.Env}}{{.}} {{end}} 4f1c2a9b7e30 9a0d3e5c1b72": "../demo/run/docker-inspect.txt",
+    "docker logs --timestamps --tail 8 eval-batch": "../demo/run/docker-logs-eval-batch.txt",
+    "docker logs --timestamps --tail 8 eval-slow": "../demo/run/docker-logs-eval-slow.txt",
+    "df -k /System/Volumes/Data": "../demo/run/df.txt",
+    "stat -L -f %z /Users/demo/.unsloth/models/demo-coder-14b-Q4_K_M.gguf": "../demo/run/stat-gguf.txt",
+    "curl -s -m 1 http://127.0.0.1:8081/props": "../demo/run/llama-props.txt",
+    "curl -s -m 1 http://127.0.0.1:11434/api/ps": "../demo/run/ollama-ps.txt",
+    "curl -s -m 2 http://127.0.0.1:11434/api/show -d {\"model\":\"demo-chat:3b\"}": "../demo/run/ollama-show.txt",
+    "curl -s -m 1 http://127.0.0.1:11434/api/tags": "../demo/run/ollama-tags.txt",
+    "find /Users/demo/.unsloth/studio/outputs -name trainer_state.json -mmin -30": "../demo/run/unsloth-outputs.txt",
+    "curl -s -m 1 http://127.0.0.1:8888/api/health": "../demo/run/unsloth-health.txt"
+  },
+  "http": {
+    "GET http://127.0.0.1:8081/metrics": {
+      "auth": "Bearer demo-key-not-a-secret",
+      "body": "../demo/http/llama-metrics.txt"
+    },
+    "GET http://127.0.0.1:8081/slots": {
+      "auth": "Bearer demo-key-not-a-secret",
+      "body": [
+        "http/llama-slots-0.txt",
+        "http/llama-slots-1.txt",
+        "http/llama-slots-2.txt",
+        "http/llama-slots-3.txt"
+      ]
+    },
+    "POST http://127.0.0.1:8081/v1/chat/completions": {
+      "auth": "Bearer demo-key-not-a-secret",
+      "body": "../demo/http/llama-chat.txt"
+    },
+    "POST http://127.0.0.1:11434/v1/chat/completions": {
+      "body": "../demo/http/ollama-chat.txt"
+    }
+  },
+  "stream": {
+    "top -l 0 -s 3 -stats pid,mem,power": "../demo/stream/top.txt",
+    "swift -e import Foundation import IOKit v…fddfb686": "../demo/stream/sensors.txt"
+  },
+  "files": {
+    "/Users/demo/.unsloth/studio/run/llama.key": "../demo/files/llama.key",
+    "/Users/demo/.config/macpulse/speeds.json": "../demo/files/speeds.json.txt"
+  }
+}

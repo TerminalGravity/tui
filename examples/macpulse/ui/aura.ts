@@ -3,56 +3,99 @@ import { wrapText } from "../core/format.ts"
 import { shown } from "../core/state.ts"
 import { MUTED, PINK, TEXT } from "../core/theme.ts"
 import { fact, facts } from "./facts.ts"
+import { drawGenerating, planGenerating } from "./generating.ts"
 import { panel } from "./widgets.ts"
 
+// The aura is a band, not the whole column: tall enough to watch, short enough to leave room for
+// what's generating.
+const AURA_MAX = 10
+const AURA_MIN = 6
+
 // A plasma that runs faster and hotter the busier the GPU is.
-let auraPhase = 0
+const plasma = { phase: 0, load: 0, w: 1, h: 1 }
+
+function shade(x: number, y: number) {
+  const t = plasma.phase
+  const load = plasma.load
+  const u = x / plasma.w
+  const v = y / plasma.h
+  const a = Math.sin(u * 7 + t) + Math.sin(v * 9 - t * 1.3) + Math.sin((u + v) * 6 + t * 0.7)
+  const r = Math.sin(Math.sqrt((u - 0.5) ** 2 * 40 + (v - 0.5) ** 2 * 18) * 5 - t * 2)
+  const value = (a + r) / 4 + 0.5
+  const glow = 0.25 + load * 0.75
+  return rgb(
+    (0.45 + 0.55 * Math.sin(value * 6.28 + 0.0)) * glow,
+    (0.25 + 0.35 * Math.sin(value * 6.28 + 2.1)) * glow * (1 - load * 0.5),
+    (0.55 + 0.45 * Math.sin(value * 6.28 + 4.2)) * glow,
+  )
+}
+
+// The fact is worked out once a second, not every frame: it's dozens of strings.
+const shownFact = { at: Number.NEGATIVE_INFINITY, index: -1, columns: 0, lines: [] as string[] }
+
+function currentFact(time: number, columns: number) {
+  if (fact.skip) {
+    fact.skip = false
+    fact.changed = time
+    fact.index++
+  } else if (time - fact.changed > 7000) {
+    fact.changed = time
+    fact.index++
+  }
+  if (
+    time <= shownFact.at ||
+    time - shownFact.at >= 1000 ||
+    fact.index !== shownFact.index ||
+    columns !== shownFact.columns
+  ) {
+    const list = facts()
+    const line = list.length ? list[fact.index % list.length] : ""
+    shownFact.at = time
+    shownFact.index = fact.index
+    shownFact.columns = columns
+    shownFact.lines = line ? wrapText(`✦ ${line}`, columns) : []
+  }
+  return shownFact.lines
+}
+
+const band = { x: 0, y: 0, columns: 0, rows: 0 }
+const below = { x: 0, y: 0, columns: 0, rows: 0 }
 
 function drawAura(frame: Frame, rect: Rect) {
   const inner = panel(frame, rect, "GPU aura · fun facts", PINK)
   if (inner.rows < 2) {
     return
   }
-  const list = facts()
-  if (fact.skip) {
-    fact.skip = false
-    fact.changed = frame.time
-    fact.index++
-  } else if (frame.time - fact.changed > 7000) {
-    fact.changed = frame.time
-    fact.index++
-  }
-  const shownFact = list.length ? list[fact.index % list.length] : ""
-  const factRows = 3
-  const aura = { ...inner, rows: Math.max(0, inner.rows - factRows) }
+  const lines = currentFact(frame.time, inner.columns)
+  const factRows = inner.rows >= 24 ? 4 : inner.rows >= 12 ? 3 : inner.rows >= 7 ? 2 : 0
+  const gap = inner.rows >= 18 ? 1 : 0
+  const card = planGenerating(
+    frame.time,
+    inner.columns,
+    inner.rows - factRows - gap * 2 - Math.min(AURA_MIN, inner.rows),
+  )
+  band.x = inner.x
+  band.y = inner.y
+  band.columns = inner.columns
+  band.rows = Math.max(0, Math.min(AURA_MAX, inner.rows - factRows - card - (card ? gap * 2 : 0)))
   const load = shown.gpu
-  auraPhase += (frame.delta / 1000) * (0.4 + load * 3)
-  const t = auraPhase
-  const w = Math.max(1, aura.columns)
-  const h = Math.max(1, aura.rows * 2)
-  drawShader(frame, aura, (x, y) => {
-    const u = x / w
-    const v = y / h
-    const a = Math.sin(u * 7 + t) + Math.sin(v * 9 - t * 1.3) + Math.sin((u + v) * 6 + t * 0.7)
-    const r = Math.sin(Math.sqrt((u - 0.5) ** 2 * 40 + (v - 0.5) ** 2 * 18) * 5 - t * 2)
-    const value = (a + r) / 4 + 0.5
-    const glow = 0.25 + load * 0.75
-    return rgb(
-      (0.45 + 0.55 * Math.sin(value * 6.28 + 0.0)) * glow,
-      (0.25 + 0.35 * Math.sin(value * 6.28 + 2.1)) * glow * (1 - load * 0.5),
-      (0.55 + 0.45 * Math.sin(value * 6.28 + 4.2)) * glow,
-    )
-  })
-  const lines = shownFact ? wrapText(`✦ ${shownFact}`, inner.columns) : []
+  plasma.phase += (frame.delta / 1000) * (0.4 + load * 3)
+  plasma.load = load
+  plasma.w = Math.max(1, band.columns)
+  plasma.h = Math.max(1, band.rows * 2)
+  drawShader(frame, band, shade)
+  if (card) {
+    below.x = inner.x
+    // Rows to spare sit evenly above and below the card, the fact staying put at the bottom.
+    const spare = inner.rows - factRows - band.rows - card - gap * 2
+    below.y = band.y + band.rows + gap + Math.max(0, Math.floor(spare / 2))
+    below.columns = inner.columns
+    below.rows = card
+    drawGenerating(frame, below)
+  }
+  const factTop = inner.y + inner.rows - factRows
   for (let at = 0; at < Math.min(factRows, lines.length); at++) {
-    text(
-      frame,
-      inner.x,
-      aura.y + aura.rows + at,
-      lines[at] ?? "",
-      { fg: at === 0 ? TEXT : MUTED },
-      inner,
-    )
+    text(frame, inner.x, factTop + at, lines[at] ?? "", { fg: at === 0 ? TEXT : MUTED }, inner)
   }
 }
 

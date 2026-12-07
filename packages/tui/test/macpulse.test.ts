@@ -438,3 +438,142 @@ test("macpulse draws the tracing fixture's screen, cell for cell", () => {
   assert.equal(result.stderr, "")
   assert.equal(result.stdout, readFileSync(join(tracing, "screen.txt"), "utf8"))
 })
+
+// The aura column: a capped plasma band, then what's generating now, then a fact. The demo is
+// generating, the tracing fixture's model is busy behind its key, and the idle fixture's model
+// finished a run four seconds before the snapshot.
+function auraColumn(lines: string[]) {
+  const top = lines.findIndex((line) => line.includes("╭ GPU aur"))
+  assert.ok(top >= 0, "the aura panel is on screen")
+  const left = lines[top]?.indexOf("╭ GPU aur") ?? 0
+  const right = lines[top]?.indexOf("╮", left) ?? 0
+  const rows: string[] = []
+  for (let at = top + 1; at < lines.length; at++) {
+    const line = lines[at] ?? ""
+    if (line[left] === "╰") {
+      break
+    }
+    assert.equal(line[left], "│", `the left border holds on row ${at}`)
+    assert.equal(line[right], "│", `the right border holds on row ${at}`)
+    rows.push(line.slice(left + 1, right))
+  }
+  return rows
+}
+
+function bandRows(column: string[]) {
+  return column.filter((row) => /^▀+$/.test(row)).length
+}
+
+function sized(columns: number, rows: number) {
+  const app = createTestApp({ fps: 30, view, keys, columns, rows })
+  app.advance(100)
+  return app.screen()
+}
+
+// The snapshots run in a process of their own, since asking the models again above moved their
+// live numbers here.
+function demoCard(columns = 200, rows = 56) {
+  const { lines, stderr } = snapshot("demo", { COLUMNS: String(columns), LINES: String(rows) })
+  assert.equal(stderr, "")
+  return auraColumn(lines).map((row) => row.trimEnd())
+}
+
+test("the now generating card names the model, who it works for, its speed and its context", () => {
+  const card = demoCard()
+  const header = card.findIndex((row) => row.startsWith("▶ NOW GENERATING"))
+  assert.ok(header > 0, "the card is under the band")
+  assert.equal(card[header + 1], "demo-coder-14b")
+  assert.equal(card[header + 2], "for eval-batch (Bench Runner)")
+  // 42.0 in the three-row digits, and the unit beside them.
+  assert.deepEqual(card.slice(header + 3, header + 6), [
+    "█ █ ▀▀█   █▀█",
+    "▀▀█ █▀▀   █ █",
+    "  ▀ ▀▀▀ ▀ ▀▀▀ tok/s",
+  ])
+  assert.ok(
+    card.some((row) => /^6\.5K ━+●─+ 16K ctx$/.test(row)),
+    "slot 0's 6,120 + 414 tokens of its 16K window",
+  )
+  assert.ok(!card[header]?.includes("more"), "only one model is generating")
+  assert.ok(card.at(-4)?.startsWith("✦ "), "the fact stays at the bottom")
+})
+
+test("with several generating, the card shows the fastest and counts the rest", () => {
+  const second = listModels().find((model) => model.name === "demo-chat:3b")
+  assert.ok(second)
+  const rate = second.rate
+  second.rate = 12.5
+  try {
+    const card = auraColumn(screen()).map((row) => row.trimEnd())
+    const header = card.findIndex((row) => row.startsWith("▶ NOW GENERATING"))
+    assert.ok(card[header]?.endsWith("+1 more"), card[header])
+    assert.equal(card[header + 1], "demo-coder-14b")
+  } finally {
+    second.rate = rate
+  }
+})
+
+test("a busy model whose stats are locked says so instead of a speed", () => {
+  const { lines, stderr } = snapshot("tracing")
+  assert.equal(stderr, "")
+  const card = auraColumn(lines).map((row) => row.trimEnd())
+  const header = card.findIndex((row) => row.startsWith("▶ NOW BUSY"))
+  assert.ok(header > 0, "the card says busy")
+  assert.deepEqual(card.slice(header + 1, header + 3), [
+    "lab-coder-7b",
+    "for grade-a (Grader) & 4 others",
+  ])
+  assert.equal(card[header + 3], "busy · 6 connections · speed hidden")
+  assert.match(card[header + 4] ?? "", /^GPU ━+●─+ 60%$/)
+  assert.ok(!card.some((row) => row.includes("tok/s")), "no speed is made up")
+})
+
+test("with nothing generating, the card is calm: what's loaded and the last run", () => {
+  const { lines, stderr } = snapshot("idle")
+  assert.equal(stderr, "")
+  const card = auraColumn(lines).map((row) => row.trimEnd())
+  const header = card.findIndex((row) => row.startsWith("◦ NOTHING GENERATING"))
+  assert.ok(header > 0, "the card says nothing is generating")
+  assert.deepEqual(card.slice(header + 1, header + 4), [
+    "2 models loaded, all quiet",
+    "last demo-coder-14b",
+    // Forty tokens a second, last decoded at 15:00:02; the clock reads 15:00:06.5.
+    "40.0 tok/s, 4s ago",
+  ])
+  assert.ok(!card.some((row) => row.includes("NOW ")))
+})
+
+test("the aura is a band of at most ten rows, however tall the screen", () => {
+  assert.equal(bandRows(demoCard()), 10)
+  assert.equal(bandRows(demoCard(200, 80)), 10)
+  // Shorter screens give the card its rows first, down to a six-row band.
+  assert.equal(bandRows(demoCard(140, 40)), 6)
+})
+
+test("a narrow aura column drops the card's extras, never its borders", () => {
+  const medium = demoCard(140, 40)
+  assert.ok(medium.includes("▶ NOW GENERATING"))
+  assert.ok(medium.includes("  ▀ ▀▀▀ ▀ ▀▀▀ tok/s"), "28 columns still fit the big digits")
+  assert.ok(medium.some((row) => row.startsWith("for eval-batch (Bench Run")))
+  // At 22 columns the speed takes one line, and the context bar still fits.
+  const narrow = demoCard(120, 36)
+  assert.ok(narrow.includes("▶ NOW GENERATING"))
+  assert.ok(narrow.includes("42.0 tok/s"), "the speed on one line")
+  assert.ok(!narrow.some((row) => row.includes("▀▀▀ tok/s")))
+  assert.ok(narrow.some((row) => /^6\.5K ━+●─+ 16K ctx$/.test(row)))
+  assert.equal(bandRows(narrow), 6)
+  // With two rows to spare, the model and its speed are what's left.
+  const tight = demoCard(100, 30)
+  const name = tight.indexOf("demo-coder-14b")
+  assert.ok(name > 0)
+  assert.equal(tight[name + 1], "42.0 tok/s")
+  assert.equal(bandRows(tight), 6)
+  // Smaller still, whatever is left of the card sits inside the panel's borders.
+  for (const [columns, rows] of [
+    [80, 24],
+    [60, 20],
+  ] as const) {
+    const column = auraColumn(sized(columns, rows))
+    assert.ok(column.length > 0, `${columns}×${rows} has an aura panel`)
+  }
+})
