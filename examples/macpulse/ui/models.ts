@@ -17,19 +17,28 @@ import { clientsOf, servers } from "../sources/tracing/clients.ts"
 import { jobLeft, jobSilent, jobsOf, jobStalled } from "../sources/tracing/jobs.ts"
 import { label, meterRow, panel } from "./widgets.ts"
 
-/** One line of what's serving outside any app: "serving  :8000 oMLX · :8797 python · webhook". */
-function drawServers(frame: Frame, inner: Rect, y: number) {
-  if (!servers.length) {
+/** What's serving outside any app, wrapped over `rows` lines: "serving  :8797 python · webhook · …". */
+function drawServers(frame: Frame, inner: Rect, y: number, rows: number) {
+  if (!servers.length || rows < 1) {
     return
   }
-  const after = text(frame, inner.x, y, "serving  ", { fg: FAINT }, inner)
-  let x = after
-  for (const [at, server] of servers.entries()) {
-    const part = `${at ? " · " : ""}:${server.port} ${server.name}`
-    if (x + widthOf(part) > inner.x + inner.columns) {
-      break
+  const start = text(frame, inner.x, y, "serving  ", { fg: FAINT }, inner)
+  const end = inner.x + inner.columns
+  let x = start
+  let row = 0
+  for (const server of servers) {
+    const part = `:${server.port} ${server.name}`
+    const sep = x > start ? " · " : ""
+    if (x + widthOf(sep + part) > end) {
+      if (++row >= rows) {
+        break
+      }
+      x = start
+      text(frame, x, y + row, part, { fg: MUTED }, inner)
+      x += widthOf(part)
+      continue
     }
-    x = text(frame, x, y, part, { fg: MUTED }, inner)
+    x = text(frame, x, y + row, sep + part, { fg: MUTED }, inner)
   }
 }
 
@@ -56,9 +65,7 @@ function drawModels(frame: Frame, rect: Rect) {
     if (shelf) {
       text(frame, inner.x, inner.y + 3, `installed · ${shelf}`, { fg: FAINT }, inner)
     }
-    if (inner.rows > 5) {
-      drawServers(frame, inner, inner.y + 5)
-    }
+    drawServers(frame, inner, inner.y + 5, Math.min(2, inner.rows - 5))
     return
   }
   // Unless one was picked with m, follow whichever is generating.
@@ -421,9 +428,8 @@ function drawModels(frame: Frame, rect: Rect) {
       ? `installed · ${shelf}`
       : ""
   text(frame, inner.x, bottom - 2, session, { fg: MUTED }, inner)
-  if (y < bottom - 3) {
-    drawServers(frame, inner, bottom - 3)
-  }
+  const room = Math.min(2, bottom - 3 - y)
+  drawServers(frame, inner, bottom - 2 - room, room)
   const meta = [
     model.engine === "llama.cpp" && model.build ? `llama.cpp ${model.build}` : "",
     model.endpoint.replace(/^https?:\/\//, ""),
