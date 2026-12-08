@@ -101,6 +101,7 @@ test("mp status --json gives the same look as numbers, with clients and jobs", (
     }[]
     apps: { name: string }[]
     warnings: string[]
+    agents: unknown[]
   }
   assert.deepEqual(Object.keys(report), [
     "host",
@@ -116,7 +117,10 @@ test("mp status --json gives the same look as numbers, with clients and jobs", (
     "models",
     "apps",
     "warnings",
+    "agents",
   ])
+  // The demo Mac runs no coding agent.
+  assert.deepEqual(report.agents, [])
   assert.equal(report.host, "studio-mac")
   assert.equal(report.uptime, 273601)
   assert.equal(report.memory.total, 64 * 1024 ** 3)

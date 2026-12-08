@@ -3,6 +3,7 @@ import { act, actMode, told } from "../core/io.ts"
 import { type AppUsage } from "../core/state.ts"
 import { parents } from "./processes.ts"
 import { browsers } from "./tracing/browsers.ts"
+import { agentSessions } from "./tracing/sessions.ts"
 
 // Quitting apps. macpulse never offers to quit macOS's own processes, nor what it runs inside:
 // its shell, its terminal, an agent's session. Every quit goes through act(), so a fixture or a
@@ -25,14 +26,18 @@ function hostsMacpulse(app: AppUsage) {
   return app.name === "macpulse" || app.pids.some((pid) => around.has(pid))
 }
 
-/** Whether macpulse may offer to quit it: never the system's, nor what it runs in. */
+/** Whether macpulse may offer to quit it: never the system's, what it runs in, or agents' sessions. */
 function quittable(app: AppUsage) {
-  return !app.system && !hostsMacpulse(app)
+  return !app.system && !hostsMacpulse(app) && !agentSessions.has(app.name)
 }
 
 /** Why an app can't be quit from here. */
 function refusal(app: AppUsage) {
-  return hostsMacpulse(app) ? `macpulse runs in ${app.name}` : `${app.name} belongs to macOS`
+  return hostsMacpulse(app)
+    ? `macpulse runs in ${app.name}`
+    : agentSessions.has(app.name)
+      ? `${app.name} is running agent sessions`
+      : `${app.name} belongs to macOS`
 }
 
 /**

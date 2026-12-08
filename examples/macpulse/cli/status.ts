@@ -6,6 +6,7 @@ import { heat } from "../core/theme.ts"
 import { type LocalModel, models } from "../sources/models/model.ts"
 import { statusOf } from "../sources/models/status.ts"
 import { isJob, type Job, jobLeft, jobSilent, jobsOf, jobStalled } from "../sources/tracing/jobs.ts"
+import { agentSessions } from "../sources/tracing/sessions.ts"
 import { troubleNow } from "../sources/trouble.ts"
 import { bad, INDENT, type Line, PLAIN, quiet, say, STRONG, VALUE, warn } from "./prompts.ts"
 
@@ -119,6 +120,16 @@ function report() {
       processes: app.count,
     })),
     warnings: troubleNow().map((item) => item.text),
+    agents: [...agentSessions.values()].flatMap((agent) =>
+      agent.groups.map((group) => ({
+        agent: group.agent,
+        project: group.project,
+        sessions: group.sessions,
+        memory: group.memory,
+        cpu: group.cpu / 100,
+        background: group.background,
+      })),
+    ),
   }
 }
 

@@ -1,0 +1,9 @@
+p5100
+fcwd
+n/Users/river/acme/widgets
+p5200
+fcwd
+n/Users/river/acme/widgets/.claude/worktrees/fix-login
+p5300
+fcwd
+n/Users/river/labs/site-audit

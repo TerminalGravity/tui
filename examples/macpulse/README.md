@@ -33,6 +33,7 @@ Numbers are in bytes and seconds, and shares go from 0 to 1. Fields are only eve
 - `models`, biggest first: `name`, `owner`, `engine`, `memory`, `status`, `pid` (or `null`), `locked`, `clients` (`name` and `connections`, busiest first), and `jobs`: `name`, `by` (the app that started the container), `done`, `total`, `left` (seconds, or `null` without a total), `stalled` (seconds silent past its usual wait, 0 when it isn't), `results` (the results file's name, or `""`)
 - `apps`: the ten holding the most memory, models apart: `name`, `memory`, `cpu`, `gpu`, `processes`
 - `warnings`: what the dashboard's warning banner would say
+- `agents`: coding agents' CLI sessions by project, each agent's busiest first: `agent` (`claude` or `codex`), `project` (the working folder, short, or `spare` for a background session waiting to be claimed), `sessions`, `memory`, `cpu`, and `background` (how many of those sessions run in the background). A session's memory and CPU include everything it started.
 
 ## How data flows
 
@@ -72,6 +73,7 @@ Sources sample the Mac and write what they find into shared state. Panels read t
 - `tracing/containers.ts` maps Docker containers to the ports they call and to the app that ran `docker run --name`.
 - `tracing/jobs.ts` reads a container's progress, time left and stalls from its log, or counts the results file it writes in a mounted folder when the log has no progress line.
 - `tracing/agents.ts` says which coding agent started a process, Claude Code, Codex or Hermes, whether a Claude Code session runs in the background, and the project it was working in. It is described below.
+- `tracing/sessions.ts` counts Claude Code and Codex CLI sessions, each with everything it started, and adds them up by the project each works in.
 - `tracing/browsers.ts` counts agent-browser's daemons and the Chrome for Testing each one starts into sessions, and adds the sessions up by agent and project.
 - `speed.ts` saves each finished run's speed and compares the current speed with the model's history.
 - `cloud.ts` reads Claude Code and Codex session logs; its panel is off for now.
@@ -170,6 +172,14 @@ A recording holds your process list, command lines, user name, home folder, host
 An environment holds secrets, so the module reads it with `ps eww` only for the pids it is passed, today agent-browser's daemons, and only once each. The output goes through `runSecret`, so a recording never holds it, and parsing keeps the values of `AGENT_BROWSER_SESSION`, `AGENT_BROWSER_DAEMON`, `CLAUDECODE`, `CLAUDE_CODE_AGENT`, `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_MESSAGING_SOCKET`, the names of `CODEX_` and `HERMES` variables, and nothing else. With no daemon running, it asks nothing.
 
 The apps panel shows agent-browser as one app with its session count, and under it one row for each agent and project, with that row's memory, GPU and CPU. The `agent-browser` fixture is a made-up Mac with five sessions from three launchers.
+
+### Coding agents' sessions
+
+`sources/tracing/sessions.ts` finds each Claude Code and Codex CLI session in the process list: a `claude` or `codex` process with no session above it. Everything a session starts, through any shell, counts toward it, until an app of its own like a browser, so its CPU is what it really costs. Claude Code's daemon and the hosts that hold a background session's terminal count toward `claude` but toward no session, and a session under them is a background one.
+
+Each session's working folder is read once with `lsof`, through `run` so a fixture replays it, and labelled by `projectOf()`. A background session waiting to be claimed sits in the daemon's spare folder and is labelled `spare`; it is asked again every ten seconds, since a claim moves it. Environments are never read for sessions.
+
+The apps panel shows `claude` and `codex` with their session counts, and under each one row per project, the busiest first by CPU, then memory, with how many sessions it has and how many run in the background (`bg`). Past five projects, four are shown and the rest fold into one row that names them. `mp free` never offers an agent's sessions. The `coding-agents` fixture is a made-up Mac with seven Claude Code sessions in six folders, three of them in the background, and one Codex session.
 
 ## Add a harness
 

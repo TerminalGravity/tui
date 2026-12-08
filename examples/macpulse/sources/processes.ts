@@ -10,6 +10,22 @@ import {
   isBrowserDaemon,
   sampleBrowsers,
 } from "./tracing/browsers.ts"
+import {
+  agentCli,
+  agentSessions,
+  isAgentHost,
+  sampleSessions,
+  type SessionProcess,
+  type SessionRoot,
+  startedInBackground,
+} from "./tracing/sessions.ts"
+
+/** The coding agent a process is counted under, and its session; 0 for the agent's own hosts. */
+interface AgentOwner {
+  agent: string
+  session: number
+  host: boolean
+}
 
 // Helpers, renderers and services are folded into the app they belong to.
 function appName(command: string) {
@@ -110,6 +126,15 @@ function bundleOf(path: string) {
             : ""
 }
 
+/**
+ * Whether a path is an app of its own: one whose outermost .app isn't inside a framework, like
+ * Python.app inside Python.framework, which belongs to whoever ran it.
+ */
+function ownsApp(path: string) {
+  const outer = path.indexOf(".app/")
+  return outer < 0 ? bundleOf(path) !== "" : !path.slice(0, outer).includes(".framework/")
+}
+
 function isSystem(path: string, name: string) {
   // A virtual machine runs from a system framework, but it's the user's to quit.
   if (name === "Virtual Machine") {
@@ -197,6 +222,48 @@ async function sampleProcesses() {
     }
   }
 
+  // A coding agent's session is its CLI's process with no session above it; what a session starts,
+  // through any shell, is its too, until an app of its own.
+  const agentTree = new Map<number, AgentOwner | null>()
+  const sessionRoots = new Map<number, SessionRoot>()
+  function agentAt(start: number) {
+    // Up to the first process already known, or an app of its own, then back down.
+    const chain: number[] = []
+    let owner: AgentOwner | null = null
+    for (let pid = start; chain.length < 32; ) {
+      const row = rows.get(pid)
+      const known = agentTree.get(pid)
+      if (pid <= 1 || !row || known !== undefined) {
+        owner = known ?? null
+        break
+      }
+      chain.push(pid)
+      if (!agentCli(row.path, processArgs.get(pid) ?? "") && ownsApp(row.path)) {
+        break
+      }
+      pid = row.ppid
+    }
+    for (let at = chain.length - 1; at >= 0; at--) {
+      const pid = chain[at] ?? 0
+      const path = rows.get(pid)?.path ?? ""
+      const args = processArgs.get(pid) ?? ""
+      const agent = agentCli(path, args)
+      if (!agent) {
+        owner = ownsApp(path) ? null : owner
+      } else if (isAgentHost(path, args)) {
+        owner = { agent, session: 0, host: true }
+      } else if (!owner?.session) {
+        sessionRoots.set(pid, {
+          agent,
+          background: Boolean(owner?.host) || startedInBackground(path, args),
+        })
+        owner = { agent, session: pid, host: false }
+      }
+      agentTree.set(pid, owner)
+    }
+    return owner
+  }
+
   function groupOf(pid: number, row: { ppid: number; path: string }) {
     if (pid === SELF || row.ppid === SELF) {
       return { name: "macpulse", model: "" }
@@ -210,6 +277,10 @@ async function sampleProcesses() {
     }
     if (isAgentBrowser(row.path)) {
       return { name: "agent-browser", model: "" }
+    }
+    const agent = agentAt(pid)
+    if (agent) {
+      return { name: agent.agent, model: "" }
     }
     const base = row.path.split("/").pop() ?? row.path
     const bundle = bundleOf(row.path)
@@ -244,6 +315,7 @@ async function sampleProcesses() {
 
   const apps = new Map<string, AppUsage>()
   const browserProcs: BrowserProcess[] = []
+  const sessionProcs: SessionProcess[] = []
   appOfPid.clear()
   for (const [pid, row] of rows) {
     const group = groupOf(pid, row)
@@ -285,6 +357,10 @@ async function sampleProcesses() {
     if (group.name === "agent-browser") {
       browserProcs.push({ pid, ppid: row.ppid, path: row.path, cpu: row.cpu, memory, gpu })
     }
+    const session = agentTree.get(pid)?.session ?? 0
+    if (session && group.name === agentTree.get(pid)?.agent) {
+      sessionProcs.push({ session, cpu: row.cpu, memory, gpu })
+    }
     // A group is system only if every process in it is.
     app.system &&= isSystem(row.path, group.name)
     apps.set(group.name, app)
@@ -301,7 +377,10 @@ async function sampleProcesses() {
     vm.name = "Docker VM"
     apps.set(vm.name, vm)
   }
-  await sampleBrowsers(browserProcs, (pid) => processArgs.get(pid) ?? "")
+  await Promise.all([
+    sampleBrowsers(browserProcs, (pid) => processArgs.get(pid) ?? ""),
+    sampleSessions(sessionRoots, sessionProcs),
+  ])
   state.procs = [...apps.values()]
 }
 
@@ -325,7 +404,7 @@ function quiet(app: AppUsage) {
 }
 
 function quitWorthy(app: AppUsage) {
-  return !app.model && !app.system && app.memory >= 2 * 1024 ** 3
+  return !app.model && !app.system && !agentSessions.has(app.name) && app.memory >= 2 * 1024 ** 3
 }
 
 export {

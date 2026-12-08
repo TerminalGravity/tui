@@ -15,6 +15,7 @@ import { models, shortOwner } from "../sources/models/model.ts"
 import { statusOf } from "../sources/models/status.ts"
 import { quiet, quitWorthy } from "../sources/processes.ts"
 import { type BrowserGroup, browsers, sessionNames } from "../sources/tracing/browsers.ts"
+import { agentSessions, type SessionGroup, sessionCount } from "../sources/tracing/sessions.ts"
 import { meterRow, panel } from "./widgets.ts"
 
 function sortKey(app: AppUsage) {
@@ -149,13 +150,28 @@ function drawProcesses(frame: Frame, rect: Rect) {
   const listRows = Math.max(0, bottom - y - 1)
   // agent-browser's sessions sit under its row, one line per agent and project, the way a model's
   // host app sits under the model; their names get a line of their own only when there's room.
-  const lines: { app: AppUsage; group?: BrowserGroup; detail?: string }[] = []
+  // A coding agent's sessions sit under its row the same way, by project, the busiest first.
+  const lines: {
+    app: AppUsage
+    group?: BrowserGroup
+    agent?: SessionGroup
+    folded?: SessionGroup[]
+    detail?: string
+  }[] = []
   for (const app of sorted) {
     lines.push({ app })
     if (app.name === "agent-browser") {
       for (const group of browsers.groups.slice(0, 4)) {
         lines.push({ app, group })
       }
+    }
+    const groups = agentSessions.get(app.name)?.groups ?? []
+    const shown = groups.length > 5 ? 4 : groups.length
+    for (const agent of groups.slice(0, shown)) {
+      lines.push({ app, agent })
+    }
+    if (groups.length > shown) {
+      lines.push({ app, folded: groups.slice(shown) })
     }
   }
   const named = lines.filter((line) => line.group?.sessions.length).length
@@ -171,7 +187,7 @@ function drawProcesses(frame: Frame, rect: Rect) {
   const moreY = showRest ? bottom - 2 : bottom - 1
   const shownLines = lines.slice(0, showRest ? listRows - 1 : listRows)
   const shownApps = shownLines
-    .filter((line) => !line.group && line.detail === undefined)
+    .filter((line) => !line.group && !line.agent && !line.folded && line.detail === undefined)
     .map((line) => line.app)
 
   function drawColumns(
@@ -209,8 +225,29 @@ function drawProcesses(frame: Frame, rect: Rect) {
   }
 
   let shownMemory = 0
-  for (const { app, group, detail } of shownLines) {
+  for (const { app, group, agent, folded, detail } of shownLines) {
     const nameArea = { ...inner, columns: memX - inner.x - 1 }
+    if (agent || folded) {
+      // A project's sessions; what didn't fit folds into one line naming the rest.
+      let memory = 0
+      let cpu = 0
+      let gpu = 0
+      for (const one of folded ?? (agent ? [agent] : [])) {
+        memory += one.memory
+        cpu += one.cpu
+        gpu += one.gpu
+      }
+      const count = agent ? sessionCount(agent) : ""
+      const suffix = count ? ` · ${count}` : folded ? ` · ${folded.map((one) => one.project || "?").join(", ")}` : ""
+      const label = agent ? agent.project || "unknown folder" : `+${folded?.length ?? 0} more`
+      const room = Math.max(4, nameWidth - 2)
+      const title = truncate(`└ ${label}`, agent ? Math.max(4, room - widthOf(suffix)) : room)
+      const after = text(frame, inner.x + 4, y, title, { fg: agent ? TEXT : MUTED }, nameArea)
+      text(frame, after, y, truncate(suffix, Math.max(0, inner.x + 4 + room - after)), { fg: FAINT }, nameArea)
+      drawColumns(memory, gpu, cpu, memory / total > 0.1 ? AMBER : BLUE, false)
+      y++
+      continue
+    }
     if (detail !== undefined) {
       text(
         frame,
@@ -263,7 +300,8 @@ function drawProcesses(frame: Frame, rect: Rect) {
       { fg: app.model ? GREEN : competing ? RED : AMBER, bold: true },
       inner,
     )
-    const sessions = app.name === "agent-browser" ? browsers.sessions : 0
+    const sessions =
+      app.name === "agent-browser" ? browsers.sessions : (agentSessions.get(app.name)?.sessions ?? 0)
     const counted = ` · ${sessions} session${sessions === 1 ? "" : "s"}`
     const suffix = app.model
       ? ` ${shortOwner(app.name.replace(/ model$/, ""))}`

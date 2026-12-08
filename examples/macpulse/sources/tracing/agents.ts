@@ -3,7 +3,8 @@ import { mac } from "../../core/state.ts"
 
 // Which coding agent started a process, and in which project. A process started by an agent
 // carries the agent's variables in its environment, and its working folder is the project the
-// agent was working in. This is the seed of an Agents view: today agent-browser's daemons ask it.
+// agent was working in. agent-browser's daemons ask it, and sessions.ts reads its sessions'
+// working folders through it.
 //
 // An environment holds secrets, so it is read only for the pids a caller passes, its output is
 // never recorded, and every variable not named below is dropped as the output is parsed.
@@ -138,6 +139,24 @@ function projectOf(cwd: string, home = mac.home) {
   return clean(parts.slice(-2).join("/"))
 }
 
+/** Each of `pids`' working folder, by pid, in one lsof call; a pid lsof can't read is left out. */
+async function workingFolders(pids: number[]) {
+  const cwds = new Map<number, string>()
+  if (!pids.length) {
+    return cwds
+  }
+  const out = await run("lsof", ["-a", "-p", pids.join(","), "-d", "cwd", "-Fn"])
+  let at = 0
+  for (const line of out.split("\n")) {
+    if (line.startsWith("p")) {
+      at = Number(line.slice(1))
+    } else if (line.startsWith("n") && at) {
+      cwds.set(at, line.slice(1))
+    }
+  }
+  return cwds
+}
+
 // A process's environment and working folder don't change, so each pid is asked once.
 const launchers = new Map<number, Launcher>()
 
@@ -156,20 +175,11 @@ async function traceAgents(pids: number[], argsOf: (pid: number) => string) {
   const asking = [...live].filter((pid) => !launchers.has(pid)).toSorted((a, b) => a - b)
   if (asking.length) {
     const list = asking.join(",")
-    const [environment, folders] = await Promise.all([
+    const [environment, cwds] = await Promise.all([
       runSecret("ps", ["eww", "-o", "pid=,command=", "-p", list]),
-      run("lsof", ["-a", "-p", list, "-d", "cwd", "-Fn"]),
+      workingFolders(asking),
     ])
     const envs = parseEnvironment(environment)
-    const cwds = new Map<number, string>()
-    let at = 0
-    for (const line of folders.split("\n")) {
-      if (line.startsWith("p")) {
-        at = Number(line.slice(1))
-      } else if (line.startsWith("n") && at) {
-        cwds.set(at, line.slice(1))
-      }
-    }
     for (const pid of asking) {
       const env: AgentEnv = envs.get(pid) ?? { values: new Map<string, string>(), names: [] }
       const { agent, sessionPid } = agentOfEnv(env)
@@ -214,4 +224,5 @@ export {
   parseEnvironment,
   projectOf,
   traceAgents,
+  workingFolders,
 }

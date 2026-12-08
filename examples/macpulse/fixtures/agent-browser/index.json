@@ -21,7 +21,8 @@
       "run/ps-env.txt",
       "run/ps-env-later.txt"
     ],
-    "lsof -a -p 6101,6102,6103,6201,6301 -d cwd -Fn": "run/lsof-cwd.txt"
+    "lsof -a -p 6101,6102,6103,6201,6301 -d cwd -Fn": "run/lsof-cwd.txt",
+    "lsof -a -p 5100,5200,5300 -d cwd -Fn": "run/lsof-sessions.txt"
   },
   "stream": {
     "top -l 0 -s 3 -stats pid,mem,power": "stream/top.txt"
