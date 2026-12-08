@@ -88,8 +88,15 @@ async function sampleClients() {
   await askResponsible([
     ...new Set(links.map((link) => link.pid).filter((one) => appOfPid.get(one) === "WebKit")),
   ])
+  // Any macpulse polls the model servers to see what they hold: that isn't anyone using a model.
   const callers = (port: number, except: number) =>
-    links.filter((link) => link.port === port && link.pid !== except && link.pid !== SELF)
+    links.filter(
+      (link) =>
+        link.port === port &&
+        link.pid !== except &&
+        link.pid !== SELF &&
+        !isMacpulse(appOfPid.get(link.pid) ?? ""),
+    )
   let docker = false
   for (const [port, held] of ports) {
     const server = held[0]?.pid ?? 0
@@ -147,4 +154,10 @@ function clientsOf(model: LocalModel, most = Infinity) {
     .join(", ")
 }
 
-export { clientsOf, containersRead, sampleClients }
+/** Whether an app, as the apps panel names it, is a macpulse: built, or run from source. */
+function isMacpulse(app: string) {
+  return app === "macpulse" || app.endsWith(" · macpulse")
+}
+
+export {
+  isMacpulse, clientsOf, containersRead, sampleClients }

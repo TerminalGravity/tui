@@ -619,3 +619,10 @@ test("macpulse pins apps using half a core or more and says what a busy macOS da
   assert.equal(daemonPurpose("duetexpertd"), "Siri suggestions, learning app use")
   assert.equal(daemonPurpose("someone-elses-tool"), "")
 })
+
+test("another macpulse polling a model server isn't listed as using the model", async () => {
+  const { isMacpulse } = await import("../../../examples/macpulse/sources/tracing/clients.ts")
+  assert.ok(isMacpulse("macpulse"))
+  assert.ok(isMacpulse("node · macpulse"))
+  assert.ok(!isMacpulse("node · notes-app"))
+})
