@@ -17,6 +17,7 @@ import { sampleNetwork } from "./sources/system/network.ts"
 import { samplePower } from "./sources/system/power.ts"
 import { watchSensors } from "./sources/system/sensors.ts"
 import { containersRead, sampleClients } from "./sources/tracing/clients.ts"
+import { sampleFocus } from "./sources/focus.ts"
 import { checkTrouble } from "./sources/trouble.ts"
 import { facts } from "./ui/facts.ts"
 import { keys } from "./ui/keys.ts"
@@ -43,6 +44,7 @@ function start() {
   every(2000, samplePower)
   every(2000, sampleProcesses)
   every(2000, sampleDocker)
+  every(2000, sampleFocus)
   every(3000, sampleClients)
   watchFootprints()
   watchSensors()
@@ -90,6 +92,7 @@ async function sampleOnce() {
   // processes counted under the models they hold.
   await Promise.all([sampleGpu(), sampleModels(), sampleMemory()])
   await sampleProcesses()
+  await sampleFocus()
   // Containers are named once they've been read, so the clients are traced again after.
   await sampleClients()
   await containersRead()

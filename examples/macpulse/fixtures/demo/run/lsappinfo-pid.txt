@@ -1,0 +1,2 @@
+"Tern Notes" ASN:0x0-0x3c03c: (in front) 
+    pid = 3300 type="Foreground" flavor=3 Version="2.4" fileType="APPL" creator="????" Arch=ARM64 

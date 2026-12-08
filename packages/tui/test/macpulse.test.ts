@@ -670,3 +670,14 @@ test("the GPU panel names who is on the GPU, and who was last when nobody is", a
   assert.deepEqual(onGpu(apps.slice(2), 5000), [])
   assert.equal(lastOnGpu.name, "coder-14b", "nobody on it keeps who was last")
 })
+
+test("macpulse says which app is in front, in the header and on its row", async () => {
+  const { pidOf } = await import("../../../examples/macpulse/sources/focus.ts")
+  assert.equal(pidOf('"Notes" ASN:0x0-0x1: (in front)\n    pid = 3300 type="Foreground"'), 3300)
+  assert.equal(pidOf("[ NULL ]"), 0)
+  const lines = readFileSync(join(demo, "screen.txt"), "utf8").split("\n")
+  assert.ok(lines[1]?.includes("▸ in Tern Notes"))
+  assert.ok(lines.some((line) => line.includes("│▸ Tern Notes ")))
+  const unknown = readFileSync(join(tracing, "screen.txt"), "utf8")
+  assert.ok(!unknown.includes("▸ in ") && !unknown.includes("│▸ kernel_task"), "no app in front is no mark, not pid 0's")
+})

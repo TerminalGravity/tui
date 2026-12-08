@@ -9,11 +9,12 @@ import {
 } from "../../../packages/tui/src/index.ts"
 import { bytes } from "../core/format.ts"
 import { type AppUsage, info, state } from "../core/state.ts"
-import { AMBER, BLUE, FAINT, GREEN, MUTED, RED, TEXT, VIOLET } from "../core/theme.ts"
+import { AMBER, BLUE, FAINT, GREEN, MUTED, RED, TEAL, TEXT, VIOLET } from "../core/theme.ts"
 import { containers, type Running } from "../sources/docker.ts"
 import { models, shortOwner } from "../sources/models/model.ts"
 import { statusOf } from "../sources/models/status.ts"
 import { daemonPurpose } from "../sources/daemons.ts"
+import { focus } from "../sources/focus.ts"
 import { quiet, quitWorthy } from "../sources/processes.ts"
 import { type BrowserGroup, browsers, sessionNames } from "../sources/tracing/browsers.ts"
 import { agentSessions, type SessionGroup, sessionCount } from "../sources/tracing/sessions.ts"
@@ -319,13 +320,14 @@ function drawProcesses(frame: Frame, rect: Rect) {
     // A non-model app using the GPU while a model generates is taking time from it.
     const competing = !app.model && !app.system && !owners.has(app.name) && busyModel && gpu > 0.05
     const quit = tight && quitWorthy(app) && candidates.slice(0, 2).includes(app)
-    const marker = app.model ? "◆" : competing ? "!" : quit ? "↓" : " "
+    const focused = app.name === focus.app
+    const marker = app.model ? "◆" : competing ? "!" : quit ? "↓" : focused ? "▸" : " "
     text(
       frame,
       inner.x,
       y,
       marker,
-      { fg: app.model ? GREEN : competing ? RED : AMBER, bold: true },
+      { fg: app.model ? GREEN : competing ? RED : focused ? TEAL : AMBER, bold: true },
       inner,
     )
     const sessions =

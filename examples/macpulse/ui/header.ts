@@ -2,7 +2,8 @@ import { type Color, type Frame, type Rect, rgb, text } from "../../../packages/
 import { localTime, now } from "../core/clock.ts"
 import { duration, pad } from "../core/format.ts"
 import { info } from "../core/state.ts"
-import { AMBER, BLUE, GREEN, MUTED, TEXT } from "../core/theme.ts"
+import { AMBER, BLUE, GREEN, MUTED, TEAL, TEXT } from "../core/theme.ts"
+import { focus } from "../sources/focus.ts"
 
 /**
  * The build channel to show beside the name, from MACPULSE_CHANNEL: amber for preview, blue for
@@ -40,6 +41,12 @@ function drawHeader(frame: Frame, rect: Rect) {
   const local = localTime(time)
   const hhmmss = `${pad(local.hours)}:${pad(local.minutes)}:${pad(local.seconds)}`
   const right = `${uptime}  ${hhmmss} `
+  // What has your attention: the app in front.
+  const front = focus.app === "away" ? "away · screen locked" : focus.app ? `▸ in ${focus.app}` : ""
+  const frontX = rect.x + rect.columns - right.length - front.length - 3
+  if (front && frontX > x + 2) {
+    text(frame, frontX, rect.y, front, { fg: focus.app === "away" ? MUTED : TEAL }, rect)
+  }
   if (rect.columns - right.length > x + 2) {
     const y = rect.y
     text(frame, rect.x + rect.columns - right.length, y, uptime, { fg: GREEN }, rect)

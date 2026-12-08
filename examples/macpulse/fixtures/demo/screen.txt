@@ -1,5 +1,5 @@
 [
-  ' ◉ macpulse  studio-mac · MacBook Pro · Apple M4 Max · macOS 26.1 (25B78)                                                                                                    up 3d 4h 00m 06s  15:00:06',
+  ' ◉ macpulse  studio-mac · MacBook Pro · Apple M4 Max · macOS 26.1 (25B78)                                                                                  ▸ in Tern Notes   up 3d 4h 00m 06s  15:00:06',
   ' ▲ chip throttling for heat',
   '   → demo-coder-14b at 74% GPU for eval-batch (Bench Runner) via Unsloth Studio ×2 · give it air, or High Power Mode to let the fans run                                                      x dismiss',
   '╭ CPU · Apple M4 Max ──────────────────────────────────────────────────────────────────────────────╮╭ GPU · 40 cores · Metal ──────────────────────────────────────────────────────────────────────────╮',
@@ -36,7 +36,7 @@
   '│  WindowServer                                                610 MB   3%   7%││▶ eval-slow · started by Bench Runner at 12:30                                ││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│',
   '│  Bench Runner ×3                                             448 MB    ·   3%││  █████████████▋░░░░░░░░░░░░░░░░░░░░░░░░░░░ 40/120 · 33% · no progress for 19m││▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│',
   '│  Docker ×2                                                   310 MB    ·   3%││  stuck? it usually reports every 1m; check its longest generations           ││                                      │',
-  '│  Tern Notes                                                  301 MB    ·   2%││Studio serving                                                                ││                                      │',
+  '│▸ Tern Notes                                                  301 MB    ·   2%││Studio serving                                                                ││                                      │',
   '│  Terminal ×2                                                 126 MB    ·   1%││                                                                              ││▶ NOW GENERATING                      │',
   '│  macpulse ×2                                                 100 MB    ·   6%││speed 42.0 tok/s   prefill 1.9K tok/s                                         ││demo-coder-14b                        │',
   '│  kernel_task                                                  20 MB    ·   9%││vs typical 55.4 tok/s  ▼ 24% slower                                           ││for eval-batch (Bench Runner)         │',
