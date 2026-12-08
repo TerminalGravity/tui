@@ -654,3 +654,19 @@ test("macpulse lists what serves outside any app, lowest port first, one port a 
   assert.ok(!isSystem("cloudflared", "cloudflared"), "a tunnel run as root is still the user's")
   assert.ok(isSystem("logd", "logd"))
 })
+
+test("the GPU panel names who is on the GPU, and who was last when nobody is", async () => {
+  const { lastOnGpu, onGpu } = await import("../../../examples/macpulse/ui/gpu.ts")
+  const apps = [
+    { ...usage("Browser", 8e9, 3), gpu: 0.02 },
+    { ...usage("local model", 3e10, 10), gpu: 0.6, model: "coder-14b" },
+    { ...usage("Editor", 1e9, 1), gpu: 0.004 },
+  ]
+  assert.deepEqual(
+    onGpu(apps, 1000).map((app) => app.model || app.name),
+    ["coder-14b", "Browser"],
+  )
+  assert.deepEqual({ ...lastOnGpu }, { name: "coder-14b", at: 1000 })
+  assert.deepEqual(onGpu(apps.slice(2), 5000), [])
+  assert.equal(lastOnGpu.name, "coder-14b", "nobody on it keeps who was last")
+})
