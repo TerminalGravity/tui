@@ -5,6 +5,7 @@ import {
   rgb,
   text,
   truncate,
+  widthOf,
 } from "../../../packages/tui/src/index.ts"
 import { localTime } from "../core/clock.ts"
 import { bytes, compactDuration, monthDay, pad, short, tokens } from "../core/format.ts"
@@ -12,9 +13,25 @@ import { AMBER, FAINT, GREEN, MUTED, TEAL, TEXT, VIOLET } from "../core/theme.ts
 import { installed, models, pick, shortOwner } from "../sources/models/model.ts"
 import { gpuOf, openOf, statusOf } from "../sources/models/status.ts"
 import { slowdowns, speedStats } from "../sources/speed.ts"
-import { clientsOf } from "../sources/tracing/clients.ts"
+import { clientsOf, servers } from "../sources/tracing/clients.ts"
 import { jobLeft, jobSilent, jobsOf, jobStalled } from "../sources/tracing/jobs.ts"
 import { label, meterRow, panel } from "./widgets.ts"
+
+/** One line of what's serving outside any app: "serving  :8000 oMLX · :8797 python · webhook". */
+function drawServers(frame: Frame, inner: Rect, y: number) {
+  if (!servers.length) {
+    return
+  }
+  const after = text(frame, inner.x, y, "serving  ", { fg: FAINT }, inner)
+  let x = after
+  for (const [at, server] of servers.entries()) {
+    const part = `${at ? " · " : ""}:${server.port} ${server.name}`
+    if (x + widthOf(part) > inner.x + inner.columns) {
+      break
+    }
+    x = text(frame, x, y, part, { fg: MUTED }, inner)
+  }
+}
 
 function drawModels(frame: Frame, rect: Rect) {
   const list = [...models.values()].toSorted((a, b) => a.id.localeCompare(b.id))
@@ -38,6 +55,9 @@ function drawModels(frame: Frame, rect: Rect) {
     )
     if (shelf) {
       text(frame, inner.x, inner.y + 3, `installed · ${shelf}`, { fg: FAINT }, inner)
+    }
+    if (inner.rows > 5) {
+      drawServers(frame, inner, inner.y + 5)
     }
     return
   }
@@ -401,6 +421,9 @@ function drawModels(frame: Frame, rect: Rect) {
       ? `installed · ${shelf}`
       : ""
   text(frame, inner.x, bottom - 2, session, { fg: MUTED }, inner)
+  if (y < bottom - 3) {
+    drawServers(frame, inner, bottom - 3)
+  }
   const meta = [
     model.engine === "llama.cpp" && model.build ? `llama.cpp ${model.build}` : "",
     model.endpoint.replace(/^https?:\/\//, ""),

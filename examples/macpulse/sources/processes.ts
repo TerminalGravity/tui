@@ -135,6 +135,9 @@ function ownsApp(path: string) {
   return outer < 0 ? bundleOf(path) !== "" : !path.slice(0, outer).includes(".framework/")
 }
 
+// Daemons run as root that are the user's own, though their names end in d like macOS's.
+const USER_DAEMONS = /^(cloudflared|caddy|httpd|mongod|mysqld)$/
+
 function isSystem(path: string, name: string) {
   // A virtual machine runs from a system framework, but it's the user's to quit.
   if (name === "Virtual Machine") {
@@ -144,7 +147,7 @@ function isSystem(path: string, name: string) {
     name === "kernel_task" ||
     /^\/(System|usr\/libexec|usr\/sbin|usr\/bin|sbin|bin|Library\/Apple)\//.test(path) ||
     // ps shows root's processes by bare name: a lowercase name ending in d is a daemon.
-    (!path.includes("/") && /^[a-z][\w.-]*d$/.test(name))
+    (!path.includes("/") && /^[a-z][\w.-]*d$/.test(name) && !USER_DAEMONS.test(name))
   )
 }
 
@@ -283,8 +286,9 @@ async function sampleProcesses() {
       return { name: agent.agent, model: "" }
     }
     const base = row.path.split("/").pop() ?? row.path
+    // Python.app is how Apple's Python runs, not an app: it's named for its script.
     const bundle = bundleOf(row.path)
-    if (bundle) {
+    if (bundle && bundle !== "Python") {
       return { name: appName(bundle), model: "" }
     }
     // A process started by an app belongs to it, up to the first shell: what runs in a terminal
@@ -305,7 +309,7 @@ async function sampleProcesses() {
       up = parent.ppid
       parent = rows.get(up)
     }
-    if (INTERPRETERS.test(base)) {
+    if (INTERPRETERS.test(base) || bundle === "Python") {
       const script = scriptOf(processArgs.get(pid) ?? "")
       const interpreter = base.replace(/[\d.]+$/, "")
       return { name: script ? `${interpreter} · ${script}` : interpreter, model: "" }
@@ -411,6 +415,7 @@ export {
   appOfPid,
   bundleOf,
   docker,
+  isSystem,
   parents,
   processArgs,
   quiet,

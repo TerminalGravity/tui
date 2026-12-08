@@ -626,3 +626,31 @@ test("another macpulse polling a model server isn't listed as using the model", 
   assert.ok(isMacpulse("node · macpulse"))
   assert.ok(!isMacpulse("node · notes-app"))
 })
+
+test("macpulse lists what serves outside any app, lowest port first, one port a server", async () => {
+  const { listServers, servers } = await import("../../../examples/macpulse/sources/tracing/clients.ts")
+  const { appOfPid, isSystem } = await import("../../../examples/macpulse/sources/processes.ts")
+  const saved = state.procs
+  state.procs = [
+    { ...usage("python · webhook", 4e7, 0) },
+    { ...usage("Notes", 3e8, 1), bundle: "/Applications/Notes.app" },
+    { ...usage("mDNSResponder", 1e7, 0), system: true },
+    { ...usage("node · macpulse", 2e8, 5) },
+    { ...usage("tunnel", 3e7, 0) },
+  ]
+  for (const [pid, name] of [[11, "python · webhook"], [12, "Notes"], [13, "mDNSResponder"], [14, "node · macpulse"], [15, "tunnel"]] as const) {
+    appOfPid.set(pid, name)
+  }
+  try {
+    listServers(new Map([[11, [8797]], [12, [7265]], [13, [53]], [14, [4870]], [15, [20241, 20242, 61000]]]))
+    assert.deepEqual(servers, [
+      { port: 8797, name: "python · webhook" },
+      { port: 20241, name: "tunnel" },
+    ])
+  } finally {
+    state.procs = saved
+    appOfPid.clear()
+  }
+  assert.ok(!isSystem("cloudflared", "cloudflared"), "a tunnel run as root is still the user's")
+  assert.ok(isSystem("logd", "logd"))
+})

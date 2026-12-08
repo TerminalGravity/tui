@@ -1,5 +1,6 @@
 import { now } from "../../core/clock.ts"
 import { SELF } from "../../core/host.ts"
+import { state } from "../../core/state.ts"
 import { run } from "../../core/io.ts"
 import { type LocalModel, models } from "../models/model.ts"
 import { appOfPid } from "../processes.ts"
@@ -66,9 +67,6 @@ async function sampleClients() {
       ports.set(port, [...(ports.get(port) ?? []), model])
     }
   }
-  if (!ports.size) {
-    return
-  }
   const out = await run("lsof", ["-nP", "-iTCP", "-FpnT"])
   const listening = new Map<number, number[]>()
   const links: { pid: number; port: number }[] = []
@@ -85,6 +83,7 @@ async function sampleClients() {
       links.push({ pid, port: Number(name.split(":").pop()) })
     }
   }
+  listServers(listening)
   await askResponsible([
     ...new Set(links.map((link) => link.pid).filter((one) => appOfPid.get(one) === "WebKit")),
   ])
@@ -154,10 +153,32 @@ function clientsOf(model: LocalModel, most = Infinity) {
     .join(", ")
 }
 
+// What's serving on this Mac outside any app and any model: dev servers, tunnels, webhooks. An app's own
+// ports, a system daemon's and the ones macOS hands out for a moment are left out.
+const servers: { port: number; name: string }[] = []
+
+function listServers(listening: Map<number, number[]>) {
+  servers.length = 0
+  const apps = new Map(state.procs.map((app) => [app.name, app]))
+  // Models and their hosts have the rest of the panel.
+  const hosts = new Set([...models.values()].map((model) => model.owner.toLowerCase()))
+  for (const [pid, open] of listening) {
+    const name = appOfPid.get(pid) ?? ""
+    const app = apps.get(name)
+    if (!name || !app || app.bundle || app.system || app.model || hosts.has(name.toLowerCase()) || isMacpulse(name)) {
+      continue
+    }
+    const port = Math.min(...open.filter((one) => one > 0 && one < 49152))
+    if (Number.isFinite(port) && !servers.some((server) => server.name === name)) {
+      servers.push({ port, name })
+    }
+  }
+  servers.sort((a, b) => a.port - b.port)
+}
+
 /** Whether an app, as the apps panel names it, is a macpulse: built, or run from source. */
 function isMacpulse(app: string) {
   return app === "macpulse" || app.endsWith(" · macpulse")
 }
 
-export {
-  isMacpulse, clientsOf, containersRead, sampleClients }
+export { clientsOf, containersRead, isMacpulse, listServers, sampleClients, servers }
