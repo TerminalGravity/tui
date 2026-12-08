@@ -5,6 +5,7 @@ import { run } from "../../core/io.ts"
 import { type LocalModel, models } from "../models/model.ts"
 import { appOfPid } from "../processes.ts"
 import { containers, sampleContainers } from "./containers.ts"
+import { noteActivity } from "./activity.ts"
 import { isJob, jobs } from "./jobs.ts"
 
 // A web view's networking and content processes are launchd's children, named only WebKit. The
@@ -134,6 +135,7 @@ async function sampleClients() {
       model.clients = counts
     }
   }
+  noteActivity(now())
   if (docker && now() - containers.at > 5000) {
     reading.containers = sampleContainers()
   }

@@ -13,6 +13,7 @@ import { AMBER, FAINT, GREEN, MUTED, TEAL, TEXT, VIOLET } from "../core/theme.ts
 import { installed, models, pick, shortOwner } from "../sources/models/model.ts"
 import { gpuOf, openOf, statusOf } from "../sources/models/status.ts"
 import { slowdowns, speedStats } from "../sources/speed.ts"
+import { activity } from "../sources/tracing/activity.ts"
 import { clientsOf, servers } from "../sources/tracing/clients.ts"
 import { jobLeft, jobSilent, jobsOf, jobStalled } from "../sources/tracing/jobs.ts"
 import { label, meterRow, panel } from "./widgets.ts"
@@ -39,6 +40,31 @@ function drawServers(frame: Frame, inner: Rect, y: number, rows: number) {
       continue
     }
     x = text(frame, x, y + row, sep + part, { fg: MUTED }, inner)
+  }
+}
+
+/** What the models did while macpulse watched: "12:41  coder-14b for eval-batch  2m 10s". */
+function drawActivity(frame: Frame, inner: Rect, y: number, rows: number) {
+  const list = activity()
+  if (rows < 3 || !list.length) {
+    return
+  }
+  text(frame, inner.x, y, "recent", { fg: FAINT }, inner)
+  for (let index = 0; index < Math.min(list.length, rows - 1); index++) {
+    const run = list[index]
+    if (!run) {
+      break
+    }
+    const start = localTime(run.start)
+    const time = `${pad(start.hours)}:${pad(start.minutes)}`
+    const took = compactDuration(Math.max(1, (run.end - run.start) / 1000))
+    const row = y + 1 + index
+    let x = text(frame, inner.x, row, `${time}  `, { fg: FAINT }, inner)
+    x = text(frame, x, row, run.model, { fg: TEXT }, inner)
+    if (run.who) {
+      x = text(frame, x, row, ` for ${run.who}`, { fg: MUTED }, inner)
+    }
+    text(frame, x, row, `  ${took}${run.live ? " so far" : ""}`, { fg: run.live ? GREEN : FAINT }, inner)
   }
 }
 
@@ -430,6 +456,7 @@ function drawModels(frame: Frame, rect: Rect) {
   text(frame, inner.x, bottom - 2, session, { fg: MUTED }, inner)
   const room = Math.min(2, bottom - 3 - y)
   drawServers(frame, inner, bottom - 2 - room, room)
+  drawActivity(frame, inner, y + 1, bottom - 3 - room - y)
   const meta = [
     model.engine === "llama.cpp" && model.build ? `llama.cpp ${model.build}` : "",
     model.endpoint.replace(/^https?:\/\//, ""),
