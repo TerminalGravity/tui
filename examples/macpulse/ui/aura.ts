@@ -12,10 +12,16 @@ const AURA_MAX = 10
 const AURA_MIN = 6
 
 // A plasma that runs faster and hotter the busier the GPU is.
-const plasma = { phase: 0, load: 0, w: 1, h: 1 }
+const plasma = { phase: 0, drawn: 0, stepped: Number.NEGATIVE_INFINITY, load: 0, w: 1, h: 1 }
+
+// Every cell of the band is a true colour, so each step resends the whole band. An idle GPU's
+// plasma barely moves, so it steps four times a second; a busy one gets every frame.
+function stepEvery(load: number) {
+  return load < 0.05 ? 250 : load < 0.3 ? 100 : 0
+}
 
 function shade(x: number, y: number) {
-  const t = plasma.phase
+  const t = plasma.drawn
   const load = plasma.load
   const u = x / plasma.w
   const v = y / plasma.h
@@ -81,6 +87,10 @@ function drawAura(frame: Frame, rect: Rect) {
   const load = shown.gpu
   plasma.phase += (frame.delta / 1000) * (0.4 + load * 3)
   plasma.load = load
+  if (frame.time - plasma.stepped >= stepEvery(load) || frame.time < plasma.stepped) {
+    plasma.stepped = frame.time
+    plasma.drawn = plasma.phase
+  }
   plasma.w = Math.max(1, band.columns)
   plasma.h = Math.max(1, band.rows * 2)
   drawShader(frame, band, shade)
@@ -99,4 +109,4 @@ function drawAura(frame: Frame, rect: Rect) {
   }
 }
 
-export { drawAura }
+export { drawAura, stepEvery }

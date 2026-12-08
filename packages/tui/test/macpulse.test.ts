@@ -577,3 +577,10 @@ test("a narrow aura column drops the card's extras, never its borders", () => {
     assert.ok(column.length > 0, `${columns}×${rows} has an aura panel`)
   }
 })
+
+test("macpulse steps an idle GPU's aura four times a second and a busy one every frame", async () => {
+  const { stepEvery } = await import("../../../examples/macpulse/ui/aura.ts")
+  assert.equal(stepEvery(0), 250)
+  assert.equal(stepEvery(0.1), 100)
+  assert.equal(stepEvery(0.8), 0)
+})
