@@ -10,7 +10,7 @@ import {
 import { bytes } from "../core/format.ts"
 import { type AppUsage, info, state } from "../core/state.ts"
 import { AMBER, BLUE, FAINT, GREEN, MUTED, RED, TEXT, VIOLET } from "../core/theme.ts"
-import { containers } from "../sources/docker.ts"
+import { containers, type Running } from "../sources/docker.ts"
 import { models, shortOwner } from "../sources/models/model.ts"
 import { statusOf } from "../sources/models/status.ts"
 import { daemonPurpose } from "../sources/daemons.ts"
@@ -167,6 +167,7 @@ function drawProcesses(frame: Frame, rect: Rect) {
     group?: BrowserGroup
     agent?: SessionGroup
     folded?: SessionGroup[]
+    container?: Running
     detail?: string
   }[] = []
   for (const app of sorted) {
@@ -184,6 +185,11 @@ function drawProcesses(frame: Frame, rect: Rect) {
     if (groups.length > shown) {
       lines.push({ app, folded: groups.slice(shown) })
     }
+    if (app.name === "Docker VM") {
+      for (const container of containers.running.slice(0, 4)) {
+        lines.push({ app, container })
+      }
+    }
   }
   const named = lines.filter((line) => line.group?.sessions.length).length
   if (named && lines.length + named < listRows - 1) {
@@ -198,7 +204,10 @@ function drawProcesses(frame: Frame, rect: Rect) {
   const moreY = showRest ? bottom - 2 : bottom - 1
   const shownLines = lines.slice(0, showRest ? listRows - 1 : listRows)
   const shownApps = shownLines
-    .filter((line) => !line.group && !line.agent && !line.folded && line.detail === undefined)
+    .filter(
+      (line) =>
+        !line.group && !line.agent && !line.folded && !line.container && line.detail === undefined,
+    )
     .map((line) => line.app)
 
   function drawColumns(
@@ -236,7 +245,7 @@ function drawProcesses(frame: Frame, rect: Rect) {
   }
 
   let shownMemory = 0
-  for (const { app, group, agent, folded, detail } of shownLines) {
+  for (const { app, group, agent, folded, container, detail } of shownLines) {
     const nameArea = { ...inner, columns: memX - inner.x - 1 }
     if (agent || folded) {
       // A project's sessions; what didn't fit folds into one line naming the rest.
@@ -268,6 +277,14 @@ function drawProcesses(frame: Frame, rect: Rect) {
         { fg: FAINT },
         nameArea,
       )
+      y++
+      continue
+    }
+    if (container) {
+      const status = ` · ${container.status}`
+      const name = truncate(`└ ${container.name}`, Math.max(4, nameWidth - 2 - status.length))
+      const after = text(frame, inner.x + 4, y, name, { fg: TEXT }, nameArea)
+      text(frame, after, y, status, { fg: container.healthy ? FAINT : AMBER }, nameArea)
       y++
       continue
     }

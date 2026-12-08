@@ -161,7 +161,7 @@ test("macpulse draws the demo fixture's screen, cell for cell", () => {
 const { fpsOf } = await import("../../../examples/macpulse/app.ts")
 const { bytes } = await import("../../../examples/macpulse/core/format.ts")
 const { AMBER, BLUE } = await import("../../../examples/macpulse/core/theme.ts")
-const { countTrouble } = await import("../../../examples/macpulse/sources/docker.ts")
+const { countTrouble, runningOf, shortStatus } = await import("../../../examples/macpulse/sources/docker.ts")
 const { quiet } = await import("../../../examples/macpulse/sources/processes.ts")
 const { channelBadge } = await import("../../../examples/macpulse/ui/header.ts")
 
@@ -270,6 +270,19 @@ test("restarting and recently failed containers show on the Docker VM's row", ()
   const { lines, stderr } = snapshot("docker-restarting")
   assert.equal(stderr, "")
   assert.ok(lines.some((line) => line.includes("│  Docker VM · 2 restarting, 1 exited ")))
+  const vm = lines.findIndex((line) => line.includes("│  Docker VM "))
+  assert.ok(lines[vm + 1]?.includes("│    └ notes-db · up 3h "), "running containers sit under the VM")
+  assert.ok(lines[vm + 2]?.includes("│    └ web · up 20m · unhealthy "))
+})
+
+test("a running container's status reads short", () => {
+  assert.equal(shortStatus("Up 21 hours (healthy)"), "up 21h · healthy")
+  assert.equal(shortStatus("Up About a minute"), "up 1m")
+  assert.equal(shortStatus("Up Less than a second"), "up <1s")
+  assert.deepEqual(runningOf("a\tUp 2 days\nb\tExited (0) 1 hour ago\nc\tUp 5 minutes (unhealthy)"), [
+    { name: "a", status: "up 2d", healthy: true },
+    { name: "c", status: "up 5m · unhealthy", healthy: false },
+  ])
 })
 
 test("without Docker running, nothing asks Docker anything", () => {
