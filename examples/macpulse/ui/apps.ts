@@ -13,10 +13,21 @@ import { AMBER, BLUE, FAINT, GREEN, MUTED, RED, TEXT, VIOLET } from "../core/the
 import { containers } from "../sources/docker.ts"
 import { models, shortOwner } from "../sources/models/model.ts"
 import { statusOf } from "../sources/models/status.ts"
+import { daemonPurpose } from "../sources/daemons.ts"
 import { quiet, quitWorthy } from "../sources/processes.ts"
 import { type BrowserGroup, browsers, sessionNames } from "../sources/tracing/browsers.ts"
 import { agentSessions, type SessionGroup, sessionCount } from "../sources/tracing/sessions.ts"
 import { meterRow, panel } from "./widgets.ts"
+
+// Half a core or more is worth seeing whatever the list is sorted by: a daemon that small in
+// memory would otherwise never make the list.
+const HOG = 50
+
+/** Apps using at least half a core first, busiest first; the rest keep their order. */
+function pinHogs(apps: AppUsage[]) {
+  const hogs = apps.filter((app) => app.cpu >= HOG).toSorted((a, b) => b.cpu - a.cpu)
+  return hogs.length ? [...hogs, ...apps.filter((app) => app.cpu < HOG)] : apps
+}
 
 function sortKey(app: AppUsage) {
   return state.sortBy === "gpu" ? app.gpu : state.sortBy === "cpu" ? app.cpu : app.memory
@@ -107,7 +118,7 @@ function drawProcesses(frame: Frame, rect: Rect) {
   if (state.sortBy === "gpu") {
     others = others.filter((app) => app.gpu >= 0.02)
   }
-  others = others.toSorted((a, b) => sortKey(b) - sortKey(a) || b.memory - a.memory)
+  others = pinHogs(others.toSorted((a, b) => sortKey(b) - sortKey(a) || b.memory - a.memory))
   // Each model's host app follows it, so what a model costs reads as one block, but only once
   // the model's own row is there: in the first samples a model can be known before its process
   // is. A host that holds its models in its own processes, like Ollama, joins any model block.
@@ -328,8 +339,11 @@ function drawProcesses(frame: Frame, rect: Rect) {
     const end = text(frame, after, y, suffix, { fg: FAINT }, nameArea)
     // The app's name goes first; its containers' trouble takes what room is left.
     const room = memX - 1 - end
+    const purpose = daemonPurpose(app.name)
     if (app.name === "Docker VM" && containers.note && room >= 6) {
       text(frame, end, y, truncate(` · ${containers.note}`, room), { fg: AMBER }, nameArea)
+    } else if (purpose && app.cpu >= 10 && room >= 8) {
+      text(frame, end, y, truncate(` · ${purpose}`, room), { fg: app.cpu >= HOG ? AMBER : FAINT }, nameArea)
     }
     // A model is meant to be big: only other apps get warning colors for their size.
     const memShare = app.memory / total
@@ -385,4 +399,4 @@ function drawProcesses(frame: Frame, rect: Rect) {
   }
 }
 
-export { drawProcesses }
+export { drawProcesses, pinHogs }

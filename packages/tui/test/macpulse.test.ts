@@ -584,3 +584,25 @@ test("macpulse steps an idle GPU's aura four times a second and a busy one every
   assert.equal(stepEvery(0.1), 100)
   assert.equal(stepEvery(0.8), 0)
 })
+
+function usage(name: string, memory: number, cpu: number) {
+  return { name, memory, cpu, count: 1, gpu: 0, power: 0, model: "", system: false, pids: [], bundle: "" }
+}
+
+test("macpulse pins apps using half a core or more and says what a busy macOS daemon does", async () => {
+  const { pinHogs } = await import("../../../examples/macpulse/ui/apps.ts")
+  const { daemonPurpose } = await import("../../../examples/macpulse/sources/daemons.ts")
+  const byMemory = [
+    usage("Browser", 8e9, 3),
+    usage("Editor", 2e9, 60),
+    usage("Chat", 1e9, 1),
+    usage("duetexpertd", 4e7, 80),
+  ]
+  assert.deepEqual(
+    pinHogs(byMemory).map((row) => row.name),
+    ["duetexpertd", "Editor", "Browser", "Chat"],
+  )
+  assert.equal(pinHogs(byMemory.slice(0, 1))[0]?.name, "Browser")
+  assert.equal(daemonPurpose("duetexpertd"), "Siri suggestions, learning app use")
+  assert.equal(daemonPurpose("someone-elses-tool"), "")
+})
