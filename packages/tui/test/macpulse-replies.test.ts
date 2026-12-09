@@ -300,6 +300,8 @@ test("two sessions on one model get a lane each, and each reply is one row, even
     pid: 9001,
     name: "omp · second session",
     title: "second session",
+    tag: "second session",
+    rest: "second session",
     path: "/Users/demo/.omp/agent/sessions/-code-other/2026-04-20T09-57-00-000Z_02.jsonl",
     started: Date.parse("2026-04-20T09:57:00.000Z"),
     turns: [madeUp("2026-04-20T09:58:10.000Z", 9000), madeUp("2026-04-20T09:59:50.000Z", 11000)],
@@ -312,10 +314,12 @@ test("two sessions on one model get a lane each, and each reply is one row, even
   try {
     const app = open()
     const lines = app.screen()
+    // Each lane is named by its session's tag.
     const lane = (name: string) => lines.filter((line) => line.startsWith(`│${name}`)).length
-    assert.equal(lane("omp · Harness:… ─"), 1, "the first session's lane once")
-    assert.equal(lane("omp · second s… ─"), 1, "the second's once")
-    const rows = (time: string) => lines.filter((line) => line.startsWith(`│${time}  omp`)).length
+    assert.equal(lane(`${first.tag} `), 1, "the first session's lane once")
+    assert.equal(lane("second session "), 1, "the second's once")
+    const rows = (time: string) =>
+      lines.filter((line) => line.startsWith(`│${time}  ${first.tag}`) || line.startsWith(`│${time}  second`)).length
     assert.equal(rows("09:59:28"), 1, "the first session's reply is one row")
     assert.equal(rows("09:55:25"), 1, "and its compaction")
     assert.equal(rows("09:59:50"), 1, "the second session's reply too")

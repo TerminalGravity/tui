@@ -18,6 +18,8 @@ import { slowdowns, speedStats } from "../sources/speed.ts"
 import { activity } from "../sources/tracing/activity.ts"
 import { clientsOf } from "../sources/tracing/clients.ts"
 import { jobLeft, jobSilent, jobsOf, jobStalled } from "../sources/tracing/jobs.ts"
+import { worksOf } from "../sources/tracing/turns.ts"
+import { tagOf } from "./tags.ts"
 import { drawReplies, drawTurns, hasReplies, livePulse } from "./turns.ts"
 import { label, meterRow, panel } from "./widgets.ts"
 
@@ -188,7 +190,14 @@ function drawModels(frame: Frame, rect: Rect) {
   text(frame, inner.x, y++, setup.filter(Boolean).join(" · "), { fg: FAINT }, inner)
   // A caller's count is its processes; through an app server in front of the model, like a batch
   // job's, it's the connections it has open there.
-  const users = clientsOf(model)
+  // A session between requests holds no connection: it's named after those that do.
+  const connected = clientsOf(model)
+  const between = worksOf(model)
+    .filter((work) => !model.clients.has(work.name))
+    .map(tagOf)
+  const users = between.length
+    ? `${connected ? `${connected} · ` : ""}between requests: ${between.join(", ")}`
+    : connected
   label(
     frame,
     inner.x,

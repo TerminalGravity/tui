@@ -1,7 +1,7 @@
 import { now } from "../../core/clock.ts"
 import { run } from "../../core/io.ts"
 import type { LocalModel } from "../models/model.ts"
-import { ompNames } from "./omp.ts"
+import { ompNames, ompTag } from "./omp.ts"
 
 // What an agent session asks of a model, turn by turn. omp writes each model reply to its session
 // file when it finishes: how long it took, how long until the first token, how many tokens it
@@ -62,6 +62,11 @@ interface AgentWork {
   /** As the models panel names the caller: "omp · title". */
   name: string
   title: string
+  /** Its short tag, like "CASEY", and the title without it. */
+  tag: string
+  rest: string
+  /** Where it works, short, as projectOf gives it. */
+  project: string
   path: string
   /** The model its replies came from, as the engine names it. */
   model: string
@@ -342,6 +347,9 @@ async function sampleTurns() {
           pid,
           name: session.name,
           title: session.title,
+          tag: "",
+          rest: "",
+          project: "",
           path: session.path,
           model: "",
           started: startedOf(session.path),
@@ -361,6 +369,10 @@ async function sampleTurns() {
       }
       work.name = session.name
       work.title = session.title
+      work.project = session.project
+      const named = ompTag(session.title, session.project)
+      work.tag = named.tag
+      work.rest = named.rest
       const size = Number((await run("stat", ["-f", "%z", session.path])).trim()) || 0
       if (size === work.size) {
         return
@@ -409,6 +421,87 @@ function worksOf(model: LocalModel) {
       seen.add(work.path)
       return fresh
     })
+}
+
+/**
+ * When the session last handed the model something to answer: a tool's result or the person's
+ * message after its latest reply. 0 when its latest reply is newer, or a tool is still running.
+ */
+function askedAt(work: AgentWork) {
+  const last = work.turns[work.turns.length - 1]?.end ?? 0
+  let asked = 0
+  for (let at = work.tools.length - 1; at >= 0; at--) {
+    const tool = work.tools[at]
+    if (!tool || tool.start < last - 1000) {
+      break
+    }
+    if (!tool.end) {
+      return 0
+    }
+    asked = Math.max(asked, tool.end)
+  }
+  for (let at = work.asks.length - 1; at >= 0; at--) {
+    const ask = work.asks[at] ?? 0
+    if (ask <= last) {
+      break
+    }
+    asked = Math.max(asked, ask)
+  }
+  return asked > last ? asked : 0
+}
+
+/** Replies' speed while another session's reply overlapped them, and while alone: tok/s and counts. */
+interface Sharing {
+  shared: number
+  sharedCount: number
+  alone: number
+  aloneCount: number
+}
+
+/**
+ * How fast the sessions' replies went in the last `ms` while another session was getting a reply
+ * from the same model at the same time, against while they had it to themselves. Each average is
+ * output tokens over writing time, so a long reply counts for what it wrote.
+ */
+function sharingOf(sessions: AgentWork[], ms: number, at: number) {
+  const since = at - ms
+  const out: Sharing = { shared: 0, sharedCount: 0, alone: 0, aloneCount: 0 }
+  const tokens = [0, 0]
+  const time = [0, 0]
+  for (const work of sessions) {
+    for (const turn of work.turns) {
+      if (turn.end < since || !turn.ms || turn.output <= 0 || turn.ms <= turn.ttft) {
+        continue
+      }
+      const begin = beginOf(turn)
+      let overlapped = false
+      for (const other of sessions) {
+        if (other === work || other.path === work.path) {
+          continue
+        }
+        for (const one of other.turns) {
+          if (one.ms && beginOf(one) < turn.end && one.end > begin) {
+            overlapped = true
+            break
+          }
+        }
+        if (overlapped) {
+          break
+        }
+      }
+      const slot = overlapped ? 0 : 1
+      tokens[slot] = (tokens[slot] ?? 0) + turn.output
+      time[slot] = (time[slot] ?? 0) + (turn.ms - turn.ttft) / 1000
+      if (overlapped) {
+        out.sharedCount++
+      } else {
+        out.aloneCount++
+      }
+    }
+  }
+  out.shared = time[0] ? (tokens[0] ?? 0) / (time[0] ?? 1) : 0
+  out.alone = time[1] ? (tokens[1] ?? 0) / (time[1] ?? 1) : 0
+  return out
 }
 
 /** When a reply began: its end less its time; a stopped one began when it ended. */
@@ -493,6 +586,9 @@ function sinceLast(work: AgentWork) {
 }
 
 export {
+  askedAt,
+  sharingOf,
+  type Sharing,
   readSession,
   SESSION_HEADS,
   type SideCall,

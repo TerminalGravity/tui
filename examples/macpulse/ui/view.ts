@@ -21,6 +21,7 @@ import { drawPower } from "./power.ts"
 import { drawVitals } from "./rail.ts"
 import { drawThermals } from "./thermals.ts"
 import { drawTrouble } from "./trouble.ts"
+import { drawSessions, sessionCount } from "./sessions.ts"
 import { drawNow, storyOf } from "./turns.ts"
 
 // Four pages, each about one thing, on 1, 2, 3 and 9: the work the models are doing and for
@@ -117,7 +118,18 @@ function view(frame: Frame) {
   // for what happened last when there's none.
   const page = pageOf(ui.view)
   const told = ui.view === "work" || ui.view === "who" || Boolean(page?.now)
-  const now = told ? (rows >= 40 && storyOf() ? 3 : rows >= 26 ? 2 : 1) : 0
+  // Two or more agent sessions get a row each and one for the model they share.
+  const sessions = told ? sessionCount() : 0
+  const many = sessions >= 2
+  const now = !told
+    ? 0
+    : many
+      ? Math.min(sessions + 1, rows >= 40 ? 6 : rows >= 26 ? 3 : 2)
+      : rows >= 40 && storyOf()
+        ? 3
+        : rows >= 26
+          ? 2
+          : 1
   // What needs a look, on one line under the story, on every page about work.
   const alert = told ? attentionRows() : 0
   const [header, banner, band, notice, , body, footer] = split(frame.rect, "rows", [
@@ -135,7 +147,9 @@ function view(frame: Frame) {
   if (banner && warning) {
     drawTrouble(frame, banner)
   }
-  if (band && now) {
+  if (band && now && many) {
+    drawSessions(frame, band)
+  } else if (band && now) {
     drawNow(frame, band)
   }
   if (notice && alert) {

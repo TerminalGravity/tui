@@ -16,6 +16,7 @@ import { type LocalModel, models, pick } from "../sources/models/model.ts"
 import { omlx } from "../sources/models/omlx.ts"
 import { gpuOf, statusOf } from "../sources/models/status.ts"
 import { activity } from "../sources/tracing/activity.ts"
+import { tagColor, tagOf } from "./tags.ts"
 import {
   type After,
   afterOf,
@@ -918,7 +919,7 @@ function drawTurns(frame: Frame, inner: Rect, y: number, rows: number, model: Lo
     const row = { x: x0, y: ly, columns, rows: 1 }
     const working = lane === 0 ? request : undefined
     if (named) {
-      text(frame, inner.x, ly, truncate(work.name, named - 1), { fg: MUTED }, inner)
+      text(frame, inner.x, ly, truncate(tagOf(work), named - 1), { fg: tagColor(work), bold: true }, inner)
     }
     text(frame, x0, ly, "─".repeat(columns), { fg: "#262626" }, inner)
     for (let index = 0; index < work.turns.length; index++) {
@@ -1491,8 +1492,24 @@ function drawReplies(frame: Frame, inner: Rect, y: number, rows: number, model: 
       afters[row] = after
     }
   }
+  // Tags padded to the longest, so the titles after them line up.
+  let tagWidth = 0
+  for (const work of sessions) {
+    tagWidth = Math.max(tagWidth, Math.min(14, work.tag.length))
+  }
   const nameOf = (work: AgentWork) =>
-    nameWidth ? truncate(work.name, nameWidth - 2).padEnd(nameWidth) : ""
+    nameWidth
+      ? truncate(
+          work.tag ? `${truncate(work.tag, tagWidth).padEnd(tagWidth)}  ${work.rest}` : work.name,
+          nameWidth - 2,
+        ).padEnd(nameWidth)
+      : ""
+  // The session's tag over its name, in the session's colour, as its lane and band row have it.
+  const paintTag = (work: AgentWork, ly: number, bg: Color | undefined) => {
+    if (nameWidth && work.tag) {
+      text(frame, inner.x + 10, ly, truncate(work.tag, nameWidth - 2), { fg: tagColor(work), bold: true, bg }, clip)
+    }
+  }
   if (request && primary) {
     const ly = y + 1
     const status: { text: string; color: Color } = request.stalled
@@ -1508,6 +1525,7 @@ function drawReplies(frame: Frame, inner: Rect, y: number, rows: number, model: 
       clip,
     )
     text(frame, after, ly, status.text, { fg: status.color, bold: request.stalled }, clip)
+    paintTag(primary, ly, undefined)
     if (bar) {
       const width = Math.max(1, Math.round((request.ms / scale) * bar))
       text(
@@ -1544,6 +1562,7 @@ function drawReplies(frame: Frame, inner: Rect, y: number, rows: number, model: 
         { fg: chosen ? TEAL : VIOLET, bold: chosen, bg },
         clip,
       )
+      paintTag(event.work, ly, bg)
       continue
     }
     if (!turn.ms) {
@@ -1555,12 +1574,14 @@ function drawReplies(frame: Frame, inner: Rect, y: number, rows: number, model: 
         { fg: chosen ? TEAL : RED, bold: chosen, bg },
         clip,
       )
+      paintTag(event.work, ly, bg)
       continue
     }
     const after = afters[row] ?? afterOf(event.work, turn)
     const rate = turnRate(turn)
     const numbers = `${when}${name}${`${(turn.ms / 1000).toFixed(1)}s`.padStart(7)}${`${(turn.ttft / 1000).toFixed(1)}s`.padStart(8)}${short(turn.output).padStart(7)}${(rate ? rate.toFixed(0) : "").padStart(7)}${short(turn.context).padStart(8)}  `
     let x = text(frame, inner.x, ly, numbers, { fg: chosen ? TEAL : TEXT, bold: chosen, bg }, clip)
+    paintTag(event.work, ly, bg)
     const then = thenOf(turn, after)
     x = text(
       frame,
@@ -1734,6 +1755,13 @@ function zoomKeys(key: Key) {
 }
 
 export {
+  contextNow,
+  drawParts,
+  gaugeColor,
+  isLive,
+  liveOf,
+  runningTool,
+  took,
   drawNow,
   drawReplies,
   drawTurns,

@@ -27,7 +27,10 @@ function isText(point: number) {
 }
 
 /** Each omp session by pid: what it's called, its title, and its session file, asked every 30s. */
-const ompNames = new Map<number, { name: string; title: string; path: string; at: number }>()
+const ompNames = new Map<
+  number,
+  { name: string; title: string; path: string; project: string; at: number }
+>()
 
 // The title's JSON string, and what its escapes stand for. It's read without JSON.parse, so
 // nothing but the one string is taken from the line.
@@ -89,6 +92,7 @@ async function askOmp(pids: number[]) {
           name: about ? `omp · ${about}` : "omp",
           title,
           path: file.endsWith(".jsonl") ? file : "",
+          project: projectOf(cwd),
           at,
         })
       }),
@@ -108,15 +112,53 @@ async function askOmp(pids: number[]) {
         const path = file ? `${dir}/${file}` : ""
         const title = path ? ompTitle(await run("head", ["-n", "1", path])) : ""
         const about = title || projectOf(cwd)
-        ompNames.set(pid, { name: about ? `omp · ${about}` : "omp", title, path, at })
+        ompNames.set(pid, {
+          name: about ? `omp · ${about}` : "omp",
+          title,
+          path,
+          project: projectOf(cwd),
+          at,
+        })
       }),
     )
   }
   for (const pid of asking) {
     if (!ompNames.has(pid)) {
-      ompNames.set(pid, { name: "omp", title: "", path: "", at })
+      ompNames.set(pid, { name: "omp", title: "", path: "", project: "", at })
     }
   }
+}
+
+// omp's titles often lead with a one-word code, "CASEY: Execute TASK_CASEY.md" or "Harness: make
+// the broker reconnect": the session's name at a glance.
+const CODE = /^([A-Za-z][\w.-]{1,15}):\s+(.+)$/
+
+/**
+ * A session's short tag and the rest of its title: "CASEY" and "Execute TASK_CASEY.md" for a
+ * title led by a one-word code, else the title's first words, else the project, else "omp".
+ */
+function ompTag(title: string, project: string) {
+  const code = title.match(CODE)
+  if (code) {
+    return { tag: code[1] ?? "", rest: code[2] ?? "" }
+  }
+  if (title) {
+    const words = title.split(" ")
+    let tag = ""
+    for (const word of words) {
+      if (tag && tag.length + word.length + 1 > 14) {
+        break
+      }
+      tag = tag ? `${tag} ${word}` : word
+    }
+    return { tag: truncateTag(tag), rest: title }
+  }
+  const last = project.split(/[/·]/).pop()?.trim() ?? ""
+  return { tag: truncateTag(last || "omp"), rest: "" }
+}
+
+function truncateTag(tag: string) {
+  return tag.length > 14 ? `${tag.slice(0, 13)}…` : tag
 }
 
 /** The folder omp keeps a working folder's sessions in: ~/code/app is "-code-app". */
@@ -133,4 +175,4 @@ function ompName(pid: number) {
   return ompNames.get(pid)?.name ?? "omp"
 }
 
-export { askOmp, ompName, ompNames, ompTitle, sessionsOf }
+export { askOmp, ompName, ompNames, ompTag, ompTitle, sessionsOf }
