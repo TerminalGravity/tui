@@ -95,7 +95,8 @@ function facts() {
         `At ${speed.toFixed(0)} tok/s, ${name} writes about ${(speed / 1.3).toFixed(0)}× faster than a fast typist, a paperback page every ${(250 / 0.75 / speed).toFixed(1)}s.`,
       )
     }
-    const prefill = metric("prompt_tokens_total") / Math.max(0.001, metric("prompt_seconds_total"))
+    const seconds = metric("prompt_seconds_total")
+    const prefill = seconds > 0 ? metric("prompt_tokens_total") / seconds : 0
     if (prefill > 1) {
       list.push(
         `${name} reads at ${short(prefill)} tok/s: a 300-page novel (~100K tokens) in ${(100_000 / prefill).toFixed(0)} seconds.`,

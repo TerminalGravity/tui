@@ -108,7 +108,8 @@ async function sampleClients() {
         link.port === port &&
         link.pid !== except &&
         link.pid !== SELF &&
-        !isMacpulse(appOfPid.get(link.pid) ?? ""),
+        !isMacpulse(appOfPid.get(link.pid) ?? "") &&
+        !MACPULSE_RUN.test(processArgs.get(link.pid) ?? ""),
     )
   let docker = false
   for (const [port, held] of ports) {
@@ -207,6 +208,9 @@ function listServers(listening: Map<number, number[]>) {
 }
 
 /** Whether an app, as the apps panel names it, is a macpulse: built, or run from source. */
+/** A macpulse run by command line: started from an agent's shell, it's grouped under the agent. */
+const MACPULSE_RUN = /(^|\/)(macpulse(\.ts)?|mpctl(\.mjs)?|mp-preview)(\s|$)|examples\/macpulse/
+
 function isMacpulse(app: string) {
   return app === "macpulse" || app.endsWith(" · macpulse")
 }

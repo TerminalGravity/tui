@@ -188,6 +188,7 @@ function drawNow(frame: Frame, rect: Rect) {
         ? AMBER
         : MUTED
   const right = rect.x + rect.columns - phase.length - 1
+  const room = right - 2
   const via = model.owner === model.engine ? model.engine : `${model.engine} via ${model.owner}`
   x = text(
     frame,
@@ -202,11 +203,11 @@ function drawNow(frame: Frame, rect: Rect) {
     frame,
     x,
     y,
-    truncate(model.name, Math.max(4, right - x - via.length - 4)),
+    truncate(model.name, Math.max(4, room - x - via.length - 4)),
     { fg: PINK },
     rect,
   )
-  if (x + via.length + 3 < right) {
+  if (x + via.length + 3 <= room) {
     text(frame, x, y, ` · ${via}`, { fg: FAINT }, rect)
   }
   text(frame, right, y, phase, { fg: phaseColor, bold: live }, rect)
@@ -296,7 +297,7 @@ function columnOf(time: number, start: number, span: number, columns: number) {
 
 /** The reply picked with the arrows, from the newest session working the chosen model. */
 function pickedTurn(work: AgentWork | undefined) {
-  if (!work || ui.timeline.cursor < 0) {
+  if (!work || ui.timeline.cursor < 0 || ui.focus !== "timeline") {
     return undefined
   }
   const at = Math.max(0, work.turns.length - 1 - ui.timeline.cursor)
@@ -517,14 +518,15 @@ function drawTurns(frame: Frame, inner: Rect, y: number, rows: number, model: Lo
   }
 
   const axis = y + 1 + chartRows + sessions.length
-  text(frame, x0, axis, `${spanLabel(minutes)} ago`, { fg: FAINT }, inner)
-  text(frame, x0 + Math.floor(columns / 2) - 1, axis, spanLabel(minutes / 2), { fg: FAINT }, inner)
-  text(frame, x0 + columns - 3, axis, "now", { fg: FAINT }, inner)
   const shown = hovered ?? (picked ? { turn: picked, work: primary } : undefined)
   if (shown && shown.turn.end >= start) {
     const column = Math.min(columns - 1, columnOf(shown.turn.end, start, span, columns))
     text(frame, x0 + Math.max(0, column), axis, "▲", { fg: TEAL, bold: true }, inner)
   }
+  // The labels go over the marker, so the time always reads.
+  text(frame, x0, axis, `${spanLabel(minutes)} ago`, { fg: FAINT }, inner)
+  text(frame, x0 + Math.floor(columns / 2) - 1, axis, spanLabel(minutes / 2), { fg: FAINT }, inner)
+  text(frame, x0 + columns - 3, axis, "now", { fg: FAINT }, inner)
   const line = shown
     ? readout(shown.turn, shown.work)
     : focused

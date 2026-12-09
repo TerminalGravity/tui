@@ -18,7 +18,7 @@ import { drawPower } from "./power.ts"
 import { drawRail, drawVitals } from "./rail.ts"
 import { drawThermals } from "./thermals.ts"
 import { drawTrouble } from "./trouble.ts"
-import { drawNow } from "./turns.ts"
+import { drawNow, storyOf } from "./turns.ts"
 
 // Two views. The overview is laid out by the questions it answers: under the header, what is
 // happening now; then who is using what, on the left; the models and their replies in the
@@ -115,7 +115,8 @@ function view(frame: Frame) {
   glide(frame)
   const warning = showTrouble()
   const rows = frame.rect.rows
-  const now = ui.view === "overview" ? (rows >= 40 ? 3 : rows >= 26 ? 2 : 1) : 0
+  // Three rows for a story, two for a fact when nothing is being done.
+  const now = ui.view === "overview" ? (rows >= 40 && storyOf() ? 3 : rows >= 26 ? 2 : 1) : 0
   const [header, banner, band, body, footer] = split(frame.rect, "rows", [
     1,
     warning ? 2 : 0,

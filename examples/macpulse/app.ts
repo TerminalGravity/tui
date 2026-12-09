@@ -115,7 +115,11 @@ function dashboard(snapshot = Boolean(process.env.MACPULSE_SNAPSHOT)) {
     })
     const shoot = () => {
       for (const shortcut of (process.env.MACPULSE_PRESS ?? "").split(" ").filter(Boolean)) {
-        app.press(shortcut)
+        if (/^[^a-z0-9]$/i.test(shortcut)) {
+          app.type(shortcut)
+        } else {
+          app.press(shortcut)
+        }
       }
       for (let at = 0; at < 40; at++) {
         app.advance(100)

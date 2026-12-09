@@ -123,9 +123,12 @@ function drawModels(frame: Frame, rect: Rect) {
 
   // With more than one loaded, a line each, and the chosen one in full below.
   const lines = list.length > 1 ? Math.min(list.length, Math.max(1, Math.floor(inner.rows / 4))) : 0
+  // The chosen model stays in sight: the list starts as late as it has to.
+  const chosenAt = list.findIndex((candidate) => candidate.id === model.id)
+  const first = Math.max(0, Math.min(list.length - lines, chosenAt - lines + 1))
   const sizeWidth = 9
   for (let at = 0; at < lines; at++) {
-    const item = list[at]
+    const item = list[first + at]
     if (!item) {
       break
     }
@@ -206,7 +209,14 @@ function drawModels(frame: Frame, rect: Rect) {
     model.vision ? "vision" : "",
     via,
   ]
-  text(frame, inner.x, y++, about.filter(Boolean).join(" · "), { fg: MUTED }, inner)
+  text(
+    frame,
+    inner.x,
+    y++,
+    truncate(about.filter(Boolean).join(" · "), inner.columns),
+    { fg: MUTED },
+    inner,
+  )
   const setup = [
     model.ctx
       ? `ctx ${tokens(model.ctx)}${model.maxCtx > model.ctx ? ` of ${tokens(model.maxCtx)}` : ""}`
@@ -220,7 +230,15 @@ function drawModels(frame: Frame, rect: Rect) {
   // A caller's count is its processes; through an app server in front of the model, like a batch
   // job's, it's the connections it has open there.
   const users = clientsOf(model)
-  label(frame, inner.x, y++, "connected", users || "no one", inner, users ? TEXT : FAINT)
+  label(
+    frame,
+    inner.x,
+    y++,
+    "connected",
+    truncate(users || "no one", Math.max(4, inner.columns - 10)),
+    inner,
+    users ? TEXT : FAINT,
+  )
   // A batch job working the model, busiest first: who started it, and how far it has got.
   for (const job of jobsOf(model)) {
     if (y >= bottom - 3) {
@@ -296,10 +314,11 @@ function drawModels(frame: Frame, rect: Rect) {
   }
   if (model.engine === "llama.cpp" && model.pid && y < bottom - footer) {
     // Speed: live while it writes, the session's average otherwise.
-    const average =
-      metric("tokens_predicted_total") / Math.max(0.001, metric("tokens_predicted_seconds_total"))
-    const prefillAverage =
-      metric("prompt_tokens_total") / Math.max(0.001, metric("prompt_seconds_total"))
+    // Without the server's own seconds there's no average to tell, rather than a made-up one.
+    const writing = metric("tokens_predicted_seconds_total")
+    const reading = metric("prompt_seconds_total")
+    const average = writing > 0 ? metric("tokens_predicted_total") / writing : 0
+    const prefillAverage = reading > 0 ? metric("prompt_tokens_total") / reading : 0
     const live = model.rate > 0
     const speed = live ? model.rate : average
     let x = inner.x
@@ -505,7 +524,7 @@ function modelsKeys(key: Key) {
     pick.manual = true
     return true
   }
-  if (matchesShortcut(key, "enter")) {
+  if (matchesShortcut(key, "enter") && ui.rects.timeline.rows > 0) {
     ui.focus = "timeline"
     return true
   }
@@ -516,6 +535,9 @@ function modelsKeys(key: Key) {
     }
     const way = unloadingOf(model)
     const callers = clientsOf(model)
+      .split(", ")
+      .filter((name) => name && !name.startsWith(`${model.owner} app`))
+      .join(", ")
     ui.confirm = way.reason
       ? { title: `Can't unload ${model.name}`, lines: [way.reason], act: "", run: () => {} }
       : {

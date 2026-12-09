@@ -1,4 +1,5 @@
 import { drawBox, type Frame, text, truncate } from "../../../packages/tui/src/index.ts"
+import { wrapText } from "../core/format.ts"
 import { AMBER, FAINT, MUTED, TEAL, TEXT } from "../core/theme.ts"
 import { ui } from "../core/ui.ts"
 
@@ -17,11 +18,11 @@ const HELP: [string, string][] = [
   ["?", "this help"],
   ["q", "quit"],
   ["", "who"],
-  ["↑↓ jk", "pick a row"],
-  ["⏎", "details of the row: pids, memory, what it calls"],
+  ["↑↓ jk", "pick a row; home end pgup pgdn; the wheel"],
+  ["⏎  esc", "open or close the row's details: pids, what it calls"],
   ["→  ←", "unfold or fold a group"],
   ["", "models"],
-  ["↑↓", "pick a model"],
+  ["↑↓  m", "pick a model; the wheel over it"],
   ["⏎", "its replies"],
   ["u", "unload it, after asking"],
   ["", "replies"],
@@ -49,10 +50,41 @@ function dialog(frame: Frame, columns: number, rows: number, title: string) {
   })
 }
 
+/** The help's rows from `from` to `to` in one column of the box, starting at `x`. */
+function drawHelp(
+  frame: Frame,
+  inner: { x: number; y: number; columns: number; rows: number },
+  x: number,
+  width: number,
+  from: number,
+  to: number,
+) {
+  let y = inner.y + 1
+  for (let at = from; at < to; at++) {
+    const [keys, what] = HELP[at] ?? ["", ""]
+    if (y >= inner.y + inner.rows) {
+      break
+    }
+    if (!keys) {
+      text(frame, x, y++, what.toUpperCase(), { fg: FAINT, bold: true, bg: "#101414" }, inner)
+      continue
+    }
+    text(frame, x + 1, y, keys, { fg: TEAL, bold: true, bg: "#101414" }, inner)
+    text(frame, x + 12, y++, truncate(what, width - 13), { fg: TEXT, bg: "#101414" }, inner)
+  }
+}
+
 function drawOverlay(frame: Frame) {
   const ask = ui.confirm
   if (ask) {
-    const inner = dialog(frame, 70, ask.lines.length + 6, ask.act ? "Are you sure?" : "Can't")
+    const width = Math.min(72, frame.rect.columns - 4)
+    const lines = ask.lines.flatMap((line) => wrapText(line, width - 4))
+    const inner = dialog(
+      frame,
+      width,
+      lines.length + 6,
+      ask.act ? "Are you sure?" : "Can't do that",
+    )
     let y = inner.y + 1
     text(
       frame,
@@ -62,13 +94,18 @@ function drawOverlay(frame: Frame) {
       { fg: TEXT, bold: true, bg: "#101414" },
       inner,
     )
-    for (const line of ask.lines) {
+    for (const line of lines) {
       text(
         frame,
         inner.x + 1,
         y++,
-        truncate(line, inner.columns - 2),
-        { fg: line.startsWith("in use") ? AMBER : MUTED, bg: "#101414" },
+        line,
+        {
+          fg: ask.lines.some((one) => one.startsWith("in use") && one.includes(line.trim()))
+            ? AMBER
+            : MUTED,
+          bg: "#101414",
+        },
         inner,
       )
     }
@@ -83,34 +120,31 @@ function drawOverlay(frame: Frame) {
     )
     return
   }
-  if (ui.help) {
+  if (!ui.help) {
+    return
+  }
+  // One column when the screen is tall enough, else two: the dashboard's keys, then the panels'.
+  const split = HELP.findIndex(([keys, what]) => !keys && what === "who")
+  const tall = frame.rect.rows - 2 >= HELP.length + 3
+  if (tall) {
     const inner = dialog(frame, 64, HELP.length + 3, "macpulse keys")
-    let y = inner.y + 1
-    for (const [keys, what] of HELP) {
-      if (y >= inner.y + inner.rows) {
-        break
-      }
-      if (!keys) {
-        text(
-          frame,
-          inner.x + 1,
-          y++,
-          what.toUpperCase(),
-          { fg: FAINT, bold: true, bg: "#101414" },
-          inner,
-        )
-        continue
-      }
-      text(frame, inner.x + 2, y, keys, { fg: TEAL, bold: true, bg: "#101414" }, inner)
-      text(
-        frame,
-        inner.x + 14,
-        y++,
-        truncate(what, inner.columns - 15),
-        { fg: TEXT, bg: "#101414" },
-        inner,
-      )
-    }
+    drawHelp(frame, inner, inner.x, inner.columns, 0, HELP.length)
+    return
+  }
+  const rows = Math.max(split, HELP.length - split) + 3
+  const inner = dialog(frame, 118, rows, "macpulse keys")
+  const half = Math.floor(inner.columns / 2)
+  drawHelp(frame, inner, inner.x, half, 0, split)
+  drawHelp(frame, inner, inner.x + half, inner.columns - half, split, HELP.length)
+  if (rows > frame.rect.rows - 2) {
+    text(
+      frame,
+      inner.x + 1,
+      inner.y + inner.rows - 1,
+      "… make the window taller to see every key",
+      { fg: AMBER, bg: "#101414" },
+      inner,
+    )
   }
 }
 

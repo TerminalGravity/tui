@@ -169,7 +169,8 @@ test("a click selects a row and a second click on it opens its details", () => {
   whoPoint(10, y, "press")
   assert.equal(ui.who.open, true)
   whoPoint(10, y, "scroll-up")
-  assert.equal(ui.who.index, ui.who.count - 4)
+  // The wheel moves a row at a time.
+  assert.equal(ui.who.index, ui.who.count - 2)
 })
 
 test("a group's folded projects unfold and fold again", () => {

@@ -230,13 +230,21 @@ function drawBudget(frame: Frame, inner: Rect, y: number, modelMemory: number) {
     if (!part) {
       continue
     }
+    // An item that doesn't fit whole is left out, and so is everything after it.
+    const value = `${values[index] ?? 0}`
+    if (at + (roomy ? 2 : 0) + part.name.length + 1 + value.length > inner.x + inner.columns) {
+      break
+    }
     if (roomy) {
       at = text(frame, at, y + 1, "■ ", { fg: part.color === TRACK ? MUTED : part.color }, inner)
     }
     at = text(frame, at, y + 1, `${part.name} `, { fg: MUTED }, inner)
-    at = text(frame, at, y + 1, `${values[index] ?? 0}`, { fg: TEXT, bold: true }, inner) + 2
+    at = text(frame, at, y + 1, value, { fg: TEXT, bold: true }, inner) + 2
   }
-  text(frame, at - 1, y + 1, `/ ${totalGb} GB`, { fg: FAINT }, inner)
+  const totalText = `/ ${totalGb} GB`
+  if (at - 1 + totalText.length <= inner.x + inner.columns) {
+    text(frame, at - 1, y + 1, totalText, { fg: FAINT }, inner)
+  }
 }
 
 // Who is using the Mac: the coding agents and what they call, the containers, then the apps
@@ -329,7 +337,7 @@ function drawProcesses(frame: Frame, rect: Rect) {
   others = others.filter((app) => !hosted(app))
 
   // The details of the selected row take the bottom third, the list what's left above them.
-  const drawerRows = ui.who.open ? Math.max(5, Math.floor(inner.rows / 3)) : 0
+  const drawerRows = ui.who.open ? Math.min(8, Math.max(5, Math.floor(inner.rows / 3))) : 0
   const drawer = drawerRows && bottom - drawerRows - y >= 4 ? drawerRows : 0
   const end = bottom - drawer
   const room = Math.max(0, end - y - 1)
@@ -791,7 +799,7 @@ function whoPoint(x: number, y: number, action: string) {
     return false
   }
   if (action === "scroll-up" || action === "scroll-down") {
-    move(action === "scroll-up" ? -3 : 3)
+    move(action === "scroll-up" ? -1 : 1)
     return true
   }
   if (action !== "press") {

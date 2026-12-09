@@ -92,7 +92,7 @@ function answer(key: Key) {
   if (
     matchesShortcut(key, "escape") ||
     matchesShortcut(key, "n") ||
-    (!ask.act && matchesShortcut(key, "enter"))
+    (!ask.act && (matchesShortcut(key, "enter") || matchesShortcut(key, "y")))
   ) {
     ui.confirm = null
   }
