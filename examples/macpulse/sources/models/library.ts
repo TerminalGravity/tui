@@ -35,6 +35,8 @@ interface Copy {
   engine: string
   path: string
   size: number
+  /** What the engine calls it, to load or delete it: oMLX's id, an Ollama tag, LM Studio's key. */
+  ref: string
 }
 
 /** A model's speed as omp measured it across its sessions. */
@@ -176,7 +178,7 @@ function fromOmlx(body: string) {
     const path = str(one.get("model_path"))
     model.format = str(one.get("model_format")) === "gguf" ? "GGUF" : "MLX"
     model.size = num(one.get("estimated_size")) || num(one.get("actual_size"))
-    model.copies = [{ engine: "oMLX", path, size: model.size }]
+    model.copies = [{ engine: "oMLX", path, size: model.size, ref: id }]
     model.window = num(one.get("max_context_window"))
     model.maxCtx = num(one.get("model_context_length"))
     const engine = str(one.get("engine_type"))
@@ -210,7 +212,7 @@ function fromOllama(body: string) {
     model.params = str(details.get("parameter_size")) || model.params
     model.maxCtx = num(details.get("context_length"))
     model.size = num(one.get("size"))
-    model.copies = [{ engine: "Ollama", path: OLLAMA_MODELS, size: model.size }]
+    model.copies = [{ engine: "Ollama", path: OLLAMA_MODELS, size: model.size, ref: name }]
     if (items(one.get("capabilities")).includes("vision")) {
       model.kind = "vision"
     }
@@ -243,7 +245,9 @@ function fromLmStudio(body: string) {
     model.quant = str(fields(one.get("quantization")).get("name")) || traits.quant
     model.params = str(one.get("paramsString")) || traits.params
     model.size = num(one.get("sizeBytes"))
-    model.copies = [{ engine: "LM Studio", path: `${LMS_MODELS}/${path}`, size: model.size }]
+    model.copies = [
+      { engine: "LM Studio", path: `${LMS_MODELS}/${path}`, size: model.size, ref: key },
+    ]
     model.maxCtx = num(one.get("maxContextLength"))
     model.kind =
       str(one.get("type")) === "embedding"
@@ -301,7 +305,7 @@ function fromHf(folders: Map<string, boolean>) {
     const model = blank(name, "HF cache")
     model.format = /gguf/i.test(repo) ? "GGUF" : /mlx/i.test(repo) ? "MLX" : ""
     model.size = size
-    model.copies = [{ engine: "HF cache", path: folder, size }]
+    model.copies = [{ engine: "HF cache", path: folder, size, ref: repo }]
     model.ids = [`repo:${repo.toLowerCase()}`, `name:${keyOf(name)}`]
     model.aliases = [keyOf(name)]
     out.push(model)
@@ -463,6 +467,15 @@ async function gather() {
  * Reads the library again when it's a minute old, without waiting: the page draws what it has.
  * The promise is the refresh in flight, for a test to wait on.
  */
+/** Reads the library again now, after loading, unloading or deleting changed it. */
+function rereadLibrary() {
+  library.at = 0
+  return (library.busy ?? Promise.resolve()).then(() => {
+    library.at = 0
+    return refreshLibrary()
+  })
+}
+
 function refreshLibrary() {
   if (library.busy) {
     return library.busy
@@ -535,7 +548,7 @@ function libraryRows() {
     entry.quant = model.quant || entry.quant
     entry.params = model.params || entry.params
     entry.size = model.size
-    entry.copies = model.path ? [{ engine, path: model.path, size: model.size }] : []
+    entry.copies = model.path ? [{ engine, path: model.path, size: model.size, ref: "" }] : []
     entry.window = model.ctx
     entry.maxCtx = model.maxCtx
     readRuns([entry])
@@ -561,6 +574,8 @@ interface Spare {
   name: string
   size: number
   model: boolean
+  /** The loaded model it is, for an idle model, so it can be unloaded. */
+  held?: LocalModel
 }
 
 /** What memory there is for another model: free now, and what could be let go, under the GPU's cap. */
@@ -572,7 +587,7 @@ function budget(except?: LocalModel) {
   }
   const idle: Spare[] = servingModels()
     .filter((model) => model !== except && heldBy(model) > 0 && statusOf(model)[0] === "idle")
-    .map((model) => ({ name: model.name, size: heldBy(model), model: true }))
+    .map((model) => ({ name: model.name, size: heldBy(model), model: true, held: model }))
     .toSorted((a, b) => b.size - a.size)
   const apps: Spare[] = state.procs
     .filter(quitWorthy)
@@ -642,11 +657,14 @@ export {
   fitOf,
   heldBy,
   keyOf,
+  HF_HUB,
   library,
   type LibraryModel,
   libraryRows,
+  LMS_MODELS,
   type OmpSpeed,
   refreshLibrary,
+  rereadLibrary,
   type RunSpeed,
   type SourceNote,
   type Spare,

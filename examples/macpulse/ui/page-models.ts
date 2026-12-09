@@ -13,7 +13,7 @@ import { now } from "../core/clock.ts"
 import { bytes, monthDay, tokens, wrapText } from "../core/format.ts"
 import { mac } from "../core/state.ts"
 import { AMBER, FAINT, GREEN, MUTED, PINK, RED, TEXT } from "../core/theme.ts"
-import { inside, NO_RECT } from "../core/ui.ts"
+import { inside, NO_RECT, ui } from "../core/ui.ts"
 import {
   budget,
   estimate,
@@ -24,6 +24,17 @@ import {
   refreshLibrary,
   type Spare,
 } from "../sources/models/library.ts"
+import { unloadingOf } from "../sources/models/access.ts"
+import {
+  deleteModel,
+  deletingOf,
+  type Done,
+  loadingOf,
+  loadModel,
+  pending,
+  unloadModel,
+  unloadReason,
+} from "../sources/models/manage.ts"
 import { statusOf } from "../sources/models/status.ts"
 import { clientsOf } from "../sources/tracing/clients.ts"
 import { type Page } from "./page.ts"
@@ -31,7 +42,8 @@ import { panel } from "./widgets.ts"
 
 // The models page, on 6: can I load a bigger model? Every model on this Mac in one table, and
 // for the one picked, whether it fits in memory now, what to let go if it doesn't, and what it
-// is: its files, its context and how fast it has been.
+// is: its files, its context and how fast it has been. l loads it (letting go of what the
+// planner says first), u unloads it and d deletes it, each after asking.
 
 const SORTS = ["size", "speed", "last used", "name"]
 const ROW_BG = "#1f1f1f"
@@ -187,6 +199,10 @@ function cell(row: Row, id: string): [string, Color] {
     return [entry.size ? size(entry.size) : "", TEXT]
   }
   if (id === "loaded") {
+    const doing = pending.get(entry.name)
+    if (doing) {
+      return [`◌ ${doing.doing}`, AMBER]
+    }
     return row.loaded ? [`● ${size(row.loaded.size || row.loaded.rss)}`, GREEN] : ["", FAINT]
   }
   if (id === "used") {
@@ -472,11 +488,120 @@ function drawPlanner(frame: Frame, rect: Rect, row: Row | undefined) {
 }
 
 function hint(row: Row) {
-  if (row.loaded) {
-    return `in ${row.entry.engine} now · ${statusOf(row.loaded)[0]}`
+  const doing = pending.get(row.entry.name)
+  if (doing) {
+    return `${doing.doing}… ${Math.max(0, Math.round((now() - doing.since) / 1000))}s`
   }
-  const engine = row.entry.engines.find((one) => one !== "HF cache")
-  return engine ? `load it in ${engine}` : "load it in oMLX, LM Studio or Unsloth Studio"
+  if (row.loaded) {
+    return `in ${row.entry.engine} now · ${statusOf(row.loaded)[0]} · u unloads it`
+  }
+  const engine = loadingOf(row).engine
+  return engine
+    ? `l loads it in ${engine}`
+    : "only in the Hugging Face cache: add it to oMLX or LM Studio to load it"
+}
+
+/** Says what an action did, in the footer, once it's done. */
+function tell(done: Done) {
+  if (done.text) {
+    ui.notice = done.text
+    ui.noticeAt = now()
+  }
+}
+
+function refuse(title: string, reason: string) {
+  ui.confirm = { title, lines: [reason], act: "", run: () => {} }
+}
+
+/** Asks before loading the picked model, saying what it lets go first and what it needs. */
+function askLoad(row: Row) {
+  const way = loadingOf(row)
+  const name = row.entry.name
+  if (way.reason) {
+    refuse(`Can't load ${name}`, way.reason)
+    return
+  }
+  const fit = fitOf(row.entry, row.loaded)
+  const freed = way.first.reduce((sum, one) => sum + one.size, 0)
+  ui.confirm = {
+    title: `Load ${name} in ${way.engine}?`,
+    lines: [
+      way.first.length
+        ? `unloads ${way.first.map((one) => one.name).join(", ")} first (frees ${size(freed)})`
+        : "",
+      `needs about ${size(fit.need)} of ${size(fit.room.free)} free`,
+      way.warn,
+      way.engine === "Ollama" ? "Ollama keeps it loaded until you unload it" : "",
+    ].filter(Boolean),
+    act: "Load",
+    run: () => {
+      void loadModel(row).then(tell)
+    },
+  }
+}
+
+/** Asks before unloading the picked model, saying who is using it. */
+function askUnload(row: Row) {
+  const name = row.entry.name
+  const loaded = row.loaded
+  const reason = unloadReason(row)
+  if (reason || !loaded) {
+    refuse(`Can't unload ${name}`, reason)
+    return
+  }
+  const way = unloadingOf(loaded)
+  const callers = clientsOf(loaded)
+    .split(", ")
+    .filter((one) => one && !one.startsWith(`${loaded.owner} app`))
+    .join(", ")
+  ui.confirm = {
+    title: `${way.label} ${name}?`,
+    lines: [
+      way.note,
+      `frees about ${size(loaded.size || loaded.rss)}`,
+      callers ? `in use by ${callers}: a reply in progress will fail` : "",
+    ].filter(Boolean),
+    act: way.label,
+    run: () => {
+      void unloadModel(row).then(tell)
+    },
+  }
+}
+
+/** Asks before deleting the picked model, listing every copy and where it goes. */
+function askDelete(row: Row) {
+  const name = row.entry.name
+  const way = deletingOf(row)
+  if (way.reason) {
+    refuse(`Can't delete ${name}`, way.reason)
+    return
+  }
+  const ollama = way.copies.some((copy) => copy.engine === "Ollama")
+  const trashed = way.copies.filter((copy) => copy.engine !== "Ollama")
+  ui.confirm = {
+    title: `Delete ${name}? (${size(way.size)})`,
+    lines: [
+      ...way.copies.map((copy) => {
+        const sized = copy.size ? ` · ${size(copy.size)}` : ""
+        // The dialog is 72 wide and a path is one long word: its end says which model it is.
+        const room = Math.max(12, 62 - copy.engine.length - sized.length)
+        const where = copy.engine === "Ollama" ? copy.ref : home(copy.path)
+        const cut = where.length > room ? `…${where.slice(where.length - room + 1)}` : where
+        return `${copy.engine}: ${cut}${sized}`
+      }),
+      trashed.length ? "files go to the Trash: empty it to get the space back" : "",
+      ollama ? "Ollama deletes its copy for good: ollama pull gets it back" : "",
+    ].filter(Boolean),
+    act: "Delete",
+    run: () => {
+      void deleteModel(row).then(tell)
+    },
+  }
+}
+
+/** The picked row, as the table shows it. */
+function picked() {
+  return visible(libraryRows())[at.index]
 }
 
 /** A label and its value, the value wrapped under itself; returns the next free row. */
@@ -722,6 +847,20 @@ function keys(key: Key) {
     toggle()
     return true
   }
+  const manage = matchesShortcut(key, "l")
+    ? askLoad
+    : matchesShortcut(key, "u")
+      ? askUnload
+      : matchesShortcut(key, "d")
+        ? askDelete
+        : undefined
+  if (manage) {
+    const row = picked()
+    if (row) {
+      manage(row)
+    }
+    return true
+  }
   if (matchesShortcut(key, "escape") && at.filter) {
     at.filter = ""
     return true
@@ -761,8 +900,11 @@ function footer() {
     ["⏎", "done"],
     ["esc", "clear"],
   ]
+  const row = picked()
   const list: [string, string][] = [
     ["↑↓", "select"],
+    row?.loaded ? ["u", "unload"] : ["l", "load"],
+    ["d", "delete"],
     ["s", `sort: ${at.sort}`],
     ["/", at.filter ? `filter: ${at.filter}` : "filter"],
     ["⏎", at.shown ? "close" : "details"],
@@ -790,6 +932,9 @@ const modelsPage: Page = {
     ["s", "sort by size, speed, last used or name"],
     ["/", "filter by name, engine or quant; esc clears"],
     ["⏎", "show or hide the picked model's details"],
+    ["l", "load it, unloading what the planner says first"],
+    ["u", "unload it"],
+    ["d", "delete it: files to the Trash, Ollama's for good"],
   ],
 }
 

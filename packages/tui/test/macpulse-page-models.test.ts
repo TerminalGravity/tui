@@ -149,7 +149,7 @@ test("a model that fits now, and one already loaded", () => {
   const app = open()
   pick(app, "qwen3:8b")
   assert.ok(has(app.screen(), "fits now · needs ~6.1 GB of 18 GB free"))
-  assert.ok(has(app.screen(), "load it in Ollama"))
+  assert.ok(has(app.screen(), "l loads it in Ollama"))
   assert.equal(fitOf(entry("qwen3:8b").entry).verdict, "fits")
   app.press("escape")
   pick(app, "oq8e")
@@ -172,7 +172,7 @@ test("a model that fits once something is let go says what, and how much it free
   app.press("escape")
   pick(app, "inkling")
   assert.ok(has(app.screen(), "fits if you quit Google Chrome (9.7 GB)"))
-  assert.ok(has(app.screen(), "load it in LM Studio"))
+  assert.ok(has(app.screen(), "l loads it in LM Studio"))
 })
 
 test("a model that won't fit says why, with numbers", () => {
@@ -288,4 +288,137 @@ test("an engine that said nothing says why; with no models at all, the page says
   }
   library.list = list
   library.sources = sources
+})
+
+// Managing models from the page: l, u and d ask first, then act through act(), which in a
+// fixture records what it would have done and does nothing.
+const { effects } = await import("../../../examples/macpulse/core/io.ts")
+const { pending } = await import("../../../examples/macpulse/sources/models/manage.ts")
+
+async function settle() {
+  for (let at = 0; at < 50 && (pending.size || at < 3); at++) {
+    // oxlint-disable-next-line no-await-in-loop -- a turn of the event loop at a time
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
+
+function actions() {
+  return effects.recorded.map((one) => String(one.what))
+}
+
+test("l loads a model in its engine, unloading what the planner said first", async () => {
+  const app = open()
+  pick(app, "oq4e")
+  assert.ok(has(app.screen(), "l load"))
+  app.press("l")
+  let screen = app.screen()
+  assert.ok(has(screen, "Load Qwen4-35B-A3B-oQ4e-mtp in oMLX?"))
+  assert.ok(has(screen, "unloads Qwen4-35B-A3B-oQ8e-mtp first (frees 58 GB)"))
+  effects.recorded.length = 0
+  app.press("enter")
+  await settle()
+  assert.deepEqual(actions(), [
+    "unload Qwen4-35B-A3B-oQ8e-mtp",
+    "load Qwen4-35B-A3B-oQ4e-mtp in oMLX",
+  ])
+  const load = effects.recorded[1]
+  assert.equal(load?.url, "http://127.0.0.1:8000/v1/models/Qwen4-35B-A3B-oQ4e-mtp/load")
+  assert.equal(load?.timeout, 600000, "a load waits minutes, not the usual ten seconds")
+  assert.equal(load?.mode, "fixture")
+  screen = app.screen()
+  assert.equal(ui.notice, "recorded, not run: load Qwen4-35B-A3B-oQ4e-mtp in oMLX")
+  assert.equal(pending.size, 0, "the row lets go of its loading mark once it is done")
+  // Ollama keeps what it loads until it's unloaded; LM Studio loads with lms.
+  app.press("escape")
+  pick(app, "qwen3:8b")
+  app.press("l")
+  assert.ok(has(app.screen(), "Ollama keeps it loaded until you unload it"))
+  effects.recorded.length = 0
+  app.press("y")
+  await settle()
+  assert.equal(effects.recorded[0]?.url, "http://127.0.0.1:11434/api/generate")
+  assert.deepEqual(JSON.parse(String(effects.recorded[0]?.body)), {
+    model: "qwen3:8b",
+    keep_alive: -1,
+  })
+  app.press("escape")
+  pick(app, "inkling")
+  app.press("l")
+  assert.ok(has(app.screen(), "It may not fit until you quit Google Chrome"))
+  effects.recorded.length = 0
+  app.press("enter")
+  await settle()
+  assert.equal(effects.recorded[0]?.kind, "run")
+  assert.deepEqual(effects.recorded[0]?.args, ["load", "inkling-2-mini-mlx", "-y"])
+})
+
+test("a model only in the Hugging Face cache, or already loaded, says why it can't load", () => {
+  const app = open()
+  pick(app, "glm")
+  assert.ok(has(app.screen(), "only in the Hugging Face cache: add it to oMLX or LM Studio"))
+  effects.recorded.length = 0
+  app.press("l")
+  assert.ok(has(app.screen(), "Can't load GLM-5-Air-106B-A12B-6bit"))
+  app.press("enter")
+  assert.ok(!has(app.screen(), "Can't load"))
+  assert.deepEqual(effects.recorded, [])
+  app.press("escape")
+  pick(app, "oq8e")
+  assert.ok(has(app.screen(), "u unload"))
+  app.press("l")
+  assert.ok(has(app.screen(), "Qwen4-35B-A3B-oQ8e-mtp is already loaded"))
+})
+
+test("u unloads the picked model, and d won't delete it while it's loaded", async () => {
+  const app = open()
+  pick(app, "oq8e")
+  assert.ok(has(app.screen(), "in oMLX now · idle · u unloads it"))
+  app.press("u")
+  assert.ok(has(app.screen(), "Unload Qwen4-35B-A3B-oQ8e-mtp?"))
+  assert.ok(has(app.screen(), "frees about 58 GB"))
+  effects.recorded.length = 0
+  app.press("enter")
+  await settle()
+  assert.deepEqual(actions(), ["unload Qwen4-35B-A3B-oQ8e-mtp"])
+  app.press("d")
+  assert.ok(has(app.screen(), "Qwen4-35B-A3B-oQ8e-mtp is loaded: unload it with u first"))
+  app.press("escape")
+  app.press("escape")
+  pick(app, "qwen3:8b")
+  app.press("u")
+  assert.ok(has(app.screen(), "qwen3:8b isn't loaded"))
+})
+
+test("d moves every copy to the Trash once, and asks Ollama to delete its own", async () => {
+  const app = open()
+  pick(app, "oq4e")
+  app.press("d")
+  const screen = app.screen()
+  assert.ok(has(screen, "Delete Qwen4-35B-A3B-oQ4e-mtp?"))
+  assert.ok(has(screen, "oMLX: ~/.omlx/models/Qwen4-35B-A3B-oQ4e-mtp"))
+  assert.ok(has(screen, "HF cache: …"))
+  assert.ok(has(screen, "models--mlx-community--Qwen4-35B-A3B-oQ4e-mtp · 33 GB"))
+  assert.ok(has(screen, "files go to the Trash: empty it to get the space back"))
+  effects.recorded.length = 0
+  app.press("enter")
+  await settle()
+  const trashed = effects.recorded.filter((one) => one.command === "/usr/bin/trash")
+  assert.deepEqual(
+    trashed.map((one) => one.args),
+    [
+      ["/Users/demo/.omlx/models/Qwen4-35B-A3B-oQ4e-mtp"],
+      ["/Users/demo/.cache/huggingface/hub/models--mlx-community--Qwen4-35B-A3B-oQ4e-mtp"],
+    ],
+  )
+  assert.ok(actions().includes("have oMLX look for its models again"))
+  app.press("escape")
+  pick(app, "qwen3:8b")
+  app.press("d")
+  assert.ok(has(app.screen(), "Ollama deletes its copy for good: ollama pull gets it back"))
+  effects.recorded.length = 0
+  app.press("enter")
+  await settle()
+  assert.equal(effects.recorded[0]?.method, "DELETE")
+  assert.equal(effects.recorded[0]?.url, "http://127.0.0.1:11434/api/delete")
+  assert.deepEqual(JSON.parse(String(effects.recorded[0]?.body)), { model: "qwen3:8b" })
 })

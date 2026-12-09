@@ -221,6 +221,8 @@ type Action =
       url: string
       headers?: Record<string, string>
       body?: string
+      /** How long to wait for its answer, in milliseconds; 10 seconds unless said. */
+      timeout?: number
     }
 
 /** Whether an action ran, was only said (a dry run), or was recorded in place of a fixture's Mac. */
@@ -286,7 +288,7 @@ async function act(action: Action) {
       method: action.method,
       headers: action.headers ?? {},
       body: action.body,
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(action.timeout ?? 10000),
     })
     return { mode, ok: response.ok, status: response.status, out: await response.text() }
   } catch {
