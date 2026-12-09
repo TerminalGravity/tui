@@ -452,19 +452,22 @@ function drawQuotas(frame: Frame, rect: Rect, at: number) {
 function counts(cards: Card[]) {
   let waiting = 0
   let working = 0
+  let idle = 0
   for (const card of cards) {
     if (card.state === "waiting") {
       waiting++
     } else if (card.state === "working" || card.state === "thinking") {
       working++
+    } else if (card.state === "idle") {
+      idle++
     }
   }
-  return { waiting, working }
+  return { waiting, working, idle }
 }
 
 function drawSummary(frame: Frame, rect: Rect) {
   const all = agentsView.cards
-  const { waiting, working } = counts(all)
+  const { waiting, working, idle } = counts(all)
   let x = text(frame, rect.x, rect.y, "SESSIONS", { fg: FAINT, bold: true }, rect) + 2
   x = text(
     frame,
@@ -480,7 +483,12 @@ function drawSummary(frame: Frame, rect: Rect) {
   }
   if (working) {
     x = text(frame, x, rect.y, " · ", { fg: FAINT }, rect)
-    text(frame, x, rect.y, `${working} at work`, { fg: GREEN }, rect)
+    x = text(frame, x, rect.y, `${working} at work`, { fg: GREEN }, rect)
+  }
+  // At rest and not waiting on you: finished, or waiting on someone else.
+  if (idle) {
+    x = text(frame, x, rect.y, " · ", { fg: FAINT }, rect)
+    text(frame, x, rect.y, `${idle} idle`, { fg: MUTED }, rect)
   }
   // The filter at the right: each choice, the one in use bright.
   const words = FILTERS.join("  ")

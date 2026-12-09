@@ -761,7 +761,8 @@ test("it reads at every size, with nothing past the edge and no ribbon a wall of
 })
 
 /** A Claude Code session that ended its turn at `ended` and has waited on the person since. */
-function claudeSession(pid: number, title: string, ended: number) {
+// A session at rest after a turn waits on you only when its last reply asked you something.
+function claudeSession(pid: number, title: string, ended: number, asks = true) {
   return {
     pid,
     path: `/Users/demo/.claude/projects/-Users-demo-code-${title.replace(/\W/g, "-")}/${pid}.jsonl`,
@@ -776,6 +777,10 @@ function claudeSession(pid: number, title: string, ended: number) {
     size: 1,
     mappedAt: ended,
     next: "",
+    cwd: "",
+    headless: false,
+    asks,
+    owner: "",
   }
 }
 
@@ -857,6 +862,43 @@ test("sessions that only waited on you fold into one line, and the work leads", 
     )
   } finally {
     for (const pid of [81, 82, 83]) {
+      claudeSessions.delete(pid)
+      hour.sampled.delete(pid)
+    }
+    time.key = ""
+  }
+})
+
+test("a session at rest that isn't blocked on you is idle, not a wait on you", () => {
+  const at = fixtureClock.at
+  claudeSessions.set(81, claudeSession(81, "tui", at - 3 * 3600_000))
+  // Finished: its transcript ends on a turn's end, read back as a wait, but its reply asked nothing.
+  const done = claudeSession(84, "finished", at - 20 * 60_000, false)
+  claudeSessions.set(84, done)
+  transcript.transcripts.set(done.path, {
+    size: 1,
+    readAt: at,
+    reading: false,
+    spans: [{ from: at - 20 * 60_000, to: at + 4 * 3600_000, kind: hour.WAITING, label: "" }],
+    asks: [],
+    job: "",
+    stops: [],
+  })
+  try {
+    hour.sampleClaudeHistory(at)
+    const finished = hour
+      .lanesOf(at - 3600_000, at)
+      .find((lane) => lane.name === "claude · finished")
+    assert.ok(finished)
+    assert.equal(finished.waitingSince, 0, "it isn't waiting on you")
+    const app = open()
+    assert.match(
+      lineWith(app, "1 Claude session"),
+      /│ {2}1 Claude session waited on you all hour · longest tui 3h 0m · 1 idle/,
+    )
+  } finally {
+    transcript.transcripts.delete(done.path)
+    for (const pid of [81, 84]) {
       claudeSessions.delete(pid)
       hour.sampled.delete(pid)
     }

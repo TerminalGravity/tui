@@ -8,7 +8,14 @@ import { noteUsage, pruneUsage } from "./claude-usage.ts"
 // JSON record a line to ~/.claude/projects/<folder>/<session id>.jsonl. Only metadata is taken, with
 // anchored patterns: each record's type and time, the names of tools asked for and the ids of their
 // results, and the session's title. Message text, tool inputs and results are never read out, and
-// the transcript's lines go through runSecret, so a recording never holds them.
+// the transcript's lines go through runSecret, so a recording never holds them. The one exception
+// is a yes or no: whether Claude's last reply asks the person something (askedYou); its words are
+// not kept.
+//
+// A session idle at its prompt is only waiting on you when it is blocked on you: its last reply
+// asks you something, it is in AskUserQuestion or ExitPlanMode, or (for an ADR ticket writer) its
+// dossier's newest `next:` line in LOG.md names Jack. A headless `claude -p` run never waits on you.
+// Anything else at rest is idle: finished, or waiting on someone else.
 
 /** A Claude Code session's transcript, and what its last records say. */
 interface ClaudeSession {
@@ -33,6 +40,14 @@ interface ClaudeSession {
   mappedAt: number
   /** The session this one continues in, when the transcript says so; "" for none. */
   next: string
+  /** Its working folder; "" until known. */
+  cwd: string
+  /** A headless run (`claude -p`, or named "coord" / "coord-run-…"): it never waits on you. */
+  headless: boolean
+  /** Whether Claude's last reply asks the person something: ends on a question, or says "needs input:". */
+  asks: boolean
+  /** For an ADR ticket writer, who its dossier's newest handoff names next: "jack", "other" or "". */
+  owner: string
 }
 
 /** Each Claude Code session by its pid; a spare waiting to be claimed has none. */
@@ -60,6 +75,53 @@ const TITLE = /^\{"type":"(custom-title|ai-title)","(?:customTitle|aiTitle)":"((
 const ESCAPED = /\\(u[0-9a-fA-F]{4}|.)/g
 const SOCKET = /\/rv\/([0-9a-f]{8})\.sock$/
 const SPARE = /\/cc-daemon-[^/]+\/(.+\/)?spare$/
+// A coordinator run's name: headless, whatever its command line says.
+const COORD = /^coord(-run-.*)?$/
+// A reply that asks: its last line ends on a question mark (markdown closers after it are fine), or
+// a line of it starts "needs input:".
+const QUESTION = /\?[\s*_`"')\]]*$/
+const NEEDS_INPUT = /^[\s>*#_-]*needs input[*_]*\s*:/im
+
+/** Whether a reply's text asks the person something. */
+function asksYou(text: string) {
+  if (NEEDS_INPUT.test(text)) {
+    return true
+  }
+  const last = text.split("\n").findLast((line) => line.trim())
+  return Boolean(last && QUESTION.test(last))
+}
+
+/**
+ * Whether an assistant record's reply asks the person something: undefined when it holds neither
+ * text nor a tool call (thinking alone says nothing), false for a tool call, which means the turn
+ * went on. Only the answer is kept, never the words.
+ */
+function askedYou(line: string) {
+  let content: unknown
+  try {
+    const record: unknown = JSON.parse(line)
+    content = (record as { message?: { content?: unknown } }).message?.content
+  } catch {
+    return undefined
+  }
+  if (!Array.isArray(content)) {
+    return undefined
+  }
+  let text = ""
+  let called = false
+  for (const block of content as unknown[]) {
+    const part = block as { type?: unknown; text?: unknown }
+    if (part?.type === "text" && typeof part.text === "string") {
+      text = part.text
+    } else if (part?.type === "tool_use") {
+      called = true
+    }
+  }
+  if (called) {
+    return false
+  }
+  return text ? asksYou(text) : undefined
+}
 
 function isText(point: number) {
   return (
@@ -157,6 +219,9 @@ function readTranscript(session: ClaudeSession, tail: string) {
         pending.delete(result[1] ?? "")
         results++
       }
+      if (!results) {
+        session.asks = false
+      }
       note(results ? "result" : "prompt", stampOf(line.match(STAMP)?.[1]))
       continue
     }
@@ -170,6 +235,7 @@ function readTranscript(session: ClaudeSession, tail: string) {
       for (const use of line.matchAll(TOOL_USE)) {
         pending.set(use[1] ?? "", { name: use[2] ?? "", at })
       }
+      session.asks = askedYou(line) ?? session.asks
       note("assistant", at)
     }
   }
@@ -188,6 +254,15 @@ const PROMPTED = 30_000
 const STREAMING = 10_000
 const IDLE = 4 * 3600_000
 
+/** Whether a session at rest is blocked on you: its reply asks you, or its ticket's handoff names you. */
+function blockedOnYou(session: ClaudeSession) {
+  return !isHeadless(session) && (session.asks || session.owner === "jack")
+}
+
+function isHeadless(session: ClaudeSession) {
+  return session.headless || COORD.test(session.title)
+}
+
 /** What a session is doing at `at`: its state, a tool, and since when. */
 function claudeState(session: ClaudeSession | undefined, at = now()) {
   if (!session) {
@@ -198,7 +273,11 @@ function claudeState(session: ClaudeSession | undefined, at = now()) {
   }
   if (session.tool) {
     return ASKS.has(session.tool)
-      ? { state: "waiting", tool: session.tool, since: session.toolAt }
+      ? {
+          state: isHeadless(session) ? "idle" : "waiting",
+          tool: session.tool,
+          since: session.toolAt,
+        }
       : { state: "working", tool: session.tool, since: session.toolAt }
   }
   const age = at - session.kindAt
@@ -215,12 +294,26 @@ function claudeState(session: ClaudeSession | undefined, at = now()) {
     return { state: "thinking", tool: "", since: session.kindAt }
   }
   if (kind) {
-    // A turn that ended, or a prompt nothing was asked for, like an interrupt.
-    return age < IDLE
+    // A prompt nothing was asked for, like an interrupt, is yours to pick up; a turn that ended is
+    // only when it left the session blocked on you.
+    const yours = kind === "prompt" ? !isHeadless(session) : blockedOnYou(session)
+    return age < IDLE && yours
       ? { state: "waiting", tool: "", since: session.kindAt }
       : { state: "idle", tool: "", since: session.kindAt }
   }
   return { state: "idle", tool: "", since: 0 }
+}
+
+/**
+ * Whether a session is at rest after a turn in the last few hours without waiting on you: finished,
+ * or waiting on someone else. A headless run isn't counted.
+ */
+function restingOf(session: ClaudeSession | undefined, at = now()) {
+  if (!session?.path || isHeadless(session)) {
+    return false
+  }
+  const { state, since } = claudeState(session, at)
+  return state === "idle" && since > 0 && at - since < IDLE
 }
 
 /** A tool's name, short: an MCP tool's own name without its server. */
@@ -295,8 +388,66 @@ function blank(pid: number) {
     size: -1,
     mappedAt: 0,
     next: "",
+    cwd: "",
+    headless: false,
+    asks: false,
+    owner: "",
   }
   return session
+}
+
+// An ADR ticket writer works in its ticket's dossier, ~/ADR/tickets/<KEY>-<slug>, and leaves a
+// handoff in its LOG.md: "next: Jack: …" or "… (owner: Jack)" when the next step is Jack's.
+const DOSSIER = /^(.*\/ADR\/tickets\/[A-Z][A-Z0-9]*-\d+[^/]*)(?:\/|$)/
+const JACK_NEXT = /^next:\s*(?:\*\*)?jack(?:\*\*)?\s*:|\bowner:\s*jack\b/i
+const OWNER_EVERY = 30_000
+const owners = new Map<string, { at: number; owner: string }>()
+
+/** Who an ADR handoff's `next:` line names next: "jack", "other", or "" without one. */
+function ownerOf(log: string) {
+  const next = log
+    .split("\n")
+    .findLast((line) => /^next:/i.test(line.trim()))
+    ?.trim()
+  if (!next) {
+    return ""
+  }
+  return JACK_NEXT.test(next) ? "jack" : "other"
+}
+
+/** Reads each ADR ticket writer's newest handoff, each dossier's LOG.md at most every 30 seconds. */
+async function noteOwners(at: number) {
+  const dossiers = new Map<string, ClaudeSession[]>()
+  for (const session of claudeSessions.values()) {
+    const dossier =
+      mac.home && session.cwd.startsWith(`${mac.home}/ADR/tickets/`)
+        ? (session.cwd.match(DOSSIER)?.[1] ?? "")
+        : ""
+    if (dossier) {
+      dossiers.set(dossier, [...(dossiers.get(dossier) ?? []), session])
+    } else {
+      session.owner = ""
+    }
+  }
+  for (const dossier of owners.keys()) {
+    if (!dossiers.has(dossier)) {
+      owners.delete(dossier)
+    }
+  }
+  await Promise.all(
+    [...dossiers.keys()].map(async (dossier) => {
+      const known = owners.get(dossier)
+      if (!known || at - known.at >= OWNER_EVERY) {
+        const log = await runSecret("grep", ["-iE", "^[[:space:]]*next:", `${dossier}/LOG.md`])
+        owners.set(dossier, { at, owner: ownerOf(log) })
+      }
+    }),
+  )
+  for (const [dossier, sessions] of dossiers) {
+    for (const session of sessions) {
+      session.owner = owners.get(dossier)?.owner ?? ""
+    }
+  }
 }
 
 // A session found by its folder's newest transcript is looked for again now and then, since a
@@ -395,7 +546,7 @@ async function mapSessions(cwds: Map<number, string>, at: number) {
  * Reads each Claude Code session's transcript, given each session's pid and working folder: it
  * finds the transcript, checks its size, and reads its end again only when it grew.
  */
-async function sampleClaude(cwds: Map<number, string>) {
+async function sampleClaude(cwds: Map<number, string>, headless = new Set<number>()) {
   for (const pid of claudeSessions.keys()) {
     if (!cwds.has(pid)) {
       claudeSessions.delete(pid)
@@ -432,6 +583,11 @@ async function sampleClaude(cwds: Map<number, string>) {
       session.path = path
     }
   })
+  for (const [pid, session] of claudeSessions) {
+    session.cwd = cwds.get(pid) ?? ""
+    session.headless = headless.has(pid)
+  }
+  await noteOwners(at)
   const paths = [...new Set([...claudeSessions.values()].map((one) => one.path).filter(Boolean))]
   pruneUsage(new Set(paths))
   if (!paths.length) {
@@ -500,13 +656,17 @@ function claudeOf(pids: number[], at = now()) {
 }
 
 export {
+  askedYou,
+  asksYou,
   type ClaudeSession,
   claudeOf,
   claudeSessions,
   claudeState,
   claudeStateText,
   cleanTitle,
+  ownerOf,
   readTranscript,
+  restingOf,
   sampleClaude,
   titleOf,
   toolName,

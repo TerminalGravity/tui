@@ -13,7 +13,7 @@ import { containers } from "../sources/docker.ts"
 import { models } from "../sources/models/model.ts"
 import { trouble } from "../sources/trouble.ts"
 import { jobGroups, jobOfSession } from "../sources/tracing/bgjobs.ts"
-import { claudeOf, claudeState } from "../sources/tracing/claude.ts"
+import { claudeOf, claudeState, restingOf } from "../sources/tracing/claude.ts"
 import { agentSessions } from "../sources/tracing/sessions.ts"
 
 // What needs a look, wherever it is on the Mac, as one line under the Now band: containers in
@@ -94,7 +94,10 @@ function attention(at = now()) {
     })
   }
   // The session left waiting most recently is the one its person most likely means to come back to.
+  // Only a session blocked on you waits on you; one at rest otherwise (finished, or waiting on
+  // someone else) is counted as idle beside it, and alone it is no warning.
   const waiting: { project: string; ms: number }[] = []
+  let idle = 0
   for (const group of agentSessions.get("claude")?.groups ?? []) {
     for (const session of claudeOf(group.pids ?? [], at)) {
       if (jobOfSession(session)) {
@@ -103,17 +106,20 @@ function attention(at = now()) {
       const current = claudeState(session, at)
       if (current.state === "waiting" && current.since && at - current.since >= WAITING) {
         waiting.push({ project: group.project, ms: at - current.since })
+      } else if (restingOf(session, at)) {
+        idle++
       }
     }
   }
   const nearest = waiting.toSorted((a, b) => a.ms - b.ms)[0]
   if (nearest) {
     const where = nearest.project.split(" · ").pop() ?? nearest.project
+    const rest = idle ? ` · ${idle} idle` : ""
     amber.push({
       text:
         waiting.length === 1
-          ? `claude/${where} waiting on you ${since(nearest.ms / 1000)}`
-          : `${waiting.length} claude sessions waiting on you (${where} ${since(nearest.ms / 1000)})`,
+          ? `claude/${where} waiting on you ${since(nearest.ms / 1000)}${rest}`
+          : `${waiting.length} claude sessions waiting on you (${where} ${since(nearest.ms / 1000)})${rest}`,
       red: false,
     })
   }

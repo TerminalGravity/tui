@@ -58,6 +58,14 @@ function startedInBackground(path: string, args: string) {
   return (path.split("/").pop() ?? "").startsWith("claude bg-") || isBackground(args)
 }
 
+// A headless run: `claude -p` / `--print`, or one named for the ADR coordinator ("coord", "coord-run-…").
+const HEADLESS = /(^|\s)(-p|--print)(\s|$)|(^|\s)(--name|-n)[\s=]coord(-run-\S*)?(\s|$)/
+
+/** Whether a session's command line says it runs headless, so it never waits on its person. */
+function isHeadless(args: string) {
+  return HEADLESS.test(args)
+}
+
 /** One process counted under a coding agent's session. */
 interface SessionProcess {
   /** The session's own process. */
@@ -72,6 +80,8 @@ interface SessionRoot {
   /** The agent's app, like "claude". */
   agent: string
   background: boolean
+  /** A headless run (`claude -p`, a coordinator run), which never waits on its person. */
+  headless?: boolean
 }
 
 /** One agent's sessions in one project, added up. */
@@ -167,13 +177,17 @@ async function sampleSessions(roots: Map<number, SessionRoot>, procs: SessionPro
     }
   }
   const claude = new Map<number, string>()
+  const headless = new Set<number>()
   for (const [pid, root] of roots) {
     const cwd = folders.get(pid) ?? ""
     if (root.agent === "claude" && cwd) {
       claude.set(pid, cwd)
+      if (root.headless) {
+        headless.add(pid)
+      }
     }
   }
-  await sampleClaude(claude)
+  await sampleClaude(claude, headless)
 
   agentSessions.clear()
   const sorted = [...groups.values()].toSorted(
@@ -202,6 +216,7 @@ export {
   agentCli,
   agentSessions,
   isAgentHost,
+  isHeadless,
   sampleSessions,
   type SessionGroup,
   type SessionProcess,

@@ -41,6 +41,10 @@ function session(pid = 1) {
     size: 0,
     mappedAt: 0,
     next: "",
+    cwd: "",
+    headless: false,
+    asks: false,
+    owner: "",
   }
   return fresh
 }
@@ -59,8 +63,13 @@ const request = (ago: number) =>
 const end = (ago: number) =>
   `{"parentUuid":"c","isSidechain":false,"type":"system","subtype":"turn_duration","durationMs":10,"messageCount":2,"timestamp":"${stamp(ago)}","uuid":"e","isMeta":false,"sessionId":"s"}`
 
-function stateOf(lines: string[]) {
-  const one = session()
+const said = (text: string) => `{"type":"text","text":${JSON.stringify(text)}}`
+
+function stateOf(
+  lines: string[],
+  more: Partial<import("../../../examples/macpulse/sources/tracing/claude.ts").ClaudeSession> = {},
+) {
+  const one = { ...session(), ...more }
   claude.readTranscript(one, lines.join("\n"))
   return claude.claudeStateText(one, AT)
 }
@@ -82,11 +91,92 @@ test("a Claude session's state comes from its last records", () => {
   assert.equal(stateOf([prompt(95)]), "waiting on you 1m", "a prompt nothing was asked for")
   assert.equal(stateOf([assistant(4, '{"type":"text","text":"x"}', "end_turn")]), "working")
   assert.equal(
-    stateOf([assistant(841, '{"type":"text","text":"x"}'), end(840)]),
+    stateOf([assistant(841, said("Ship it to preview?")), end(840)]),
     "waiting on you 14m",
   )
   assert.equal(stateOf([end(5 * 3600)]), "idle")
   assert.equal(stateOf([assistant(480, use("t9", "AskUserQuestion"))]), "waiting on you 8m")
+})
+
+test("a session at rest waits on you only when it is blocked on you", () => {
+  const finished = [assistant(841, said("Done: 3 files changed, tests pass.")), end(840)]
+  assert.equal(stateOf(finished), "idle", "a finished turn isn't a wait on you")
+  assert.equal(
+    stateOf([
+      assistant(841, said("Two ways:\n\nNeeds input: which one, A or B\n\nUntil then I hold.")),
+      end(840),
+    ]),
+    "waiting on you 14m",
+    "a needs input: line asks you",
+  )
+  assert.equal(
+    stateOf([assistant(841, said("Want me to push it? **")), end(840)]),
+    "waiting on you 14m",
+    "markdown after the question mark",
+  )
+  assert.equal(
+    stateOf([
+      assistant(900, said("Is it A?")),
+      assistant(841, use("t1", "Bash")),
+      result(842, "t1"),
+      assistant(841, said("It is A.")),
+      end(840),
+    ]),
+    "idle",
+    "a question the turn went on past",
+  )
+  assert.equal(
+    stateOf([
+      assistant(841, said("Ship it?")),
+      end(840),
+      prompt(600),
+      assistant(500, said("Done.")),
+      end(499),
+    ]),
+    "idle",
+    "your next prompt answered it",
+  )
+  assert.equal(
+    stateOf(finished, { owner: "jack" }),
+    "waiting on you 14m",
+    "an ADR handoff naming Jack",
+  )
+  assert.equal(stateOf(finished, { owner: "other" }), "idle", "an ADR handoff naming someone else")
+  const asking = [assistant(841, said("Ship it?")), end(840)]
+  assert.equal(stateOf(asking, { headless: true }), "idle", "claude -p never waits on you")
+  assert.equal(
+    stateOf(asking, { title: "coord-run-1a2b" }),
+    "idle",
+    "a coordinator run never waits on you",
+  )
+  assert.equal(stateOf([assistant(480, use("t9", "AskUserQuestion"))], { headless: true }), "idle")
+  assert.equal(stateOf([prompt(95)]), "waiting on you 1m", "an interrupt leaves it to you")
+  assert.equal(claude.restingOf({ ...session(), kind: "end", kindAt: AT - 60_000 }, AT), true)
+  assert.equal(
+    claude.restingOf({ ...session(), kind: "end", kindAt: AT - 60_000, asks: true }, AT),
+    false,
+  )
+  assert.equal(
+    claude.restingOf({ ...session(), kind: "end", kindAt: AT - 60_000, headless: true }, AT),
+    false,
+  )
+})
+
+test("an ADR handoff's newest next: line says whether Jack owns the next step", () => {
+  assert.equal(claude.ownerOf(""), "")
+  assert.equal(claude.ownerOf("next: Jack: read the draft and file it in MAR"), "jack")
+  assert.equal(claude.ownerOf("next: read the draft (owner: Jack)"), "jack")
+  assert.equal(
+    claude.ownerOf("next: Jack: old step\nnext: Kathryn: give the YES; then Jack publishes"),
+    "other",
+  )
+  assert.equal(claude.ownerOf("next: Jack's agent adds the statuses"), "other")
+  assert.equal(claude.ownerOf("next: recheck GSC Insights tomorrow"), "other")
+  assert.equal(claude.asksYou("All set."), false)
+  assert.equal(claude.asksYou("Which one?\n\n"), true)
+  assert.equal(claude.asksYou("- needs input: the go-live date"), true)
+  assert.equal(claude.askedYou(assistant(1, use("t", "Bash"))), false)
+  assert.equal(claude.askedYou(assistant(1, '{"type":"thinking","thinking":"x"}')), undefined)
 })
 
 test("only metadata is read: escaped text and a subagent's records change nothing", () => {
@@ -100,7 +190,12 @@ test("only metadata is read: escaped text and a subagent's records change nothin
   assert.equal(one.tool, "")
   assert.equal(one.kind, "prompt")
   assert.equal(
-    stateOf([end(700), assistant(2, use("t1", "Bash"), "tool_use", true)]),
+    stateOf([
+      assistant(701, said("Merge it?")),
+      end(700),
+      assistant(2, said("Done."), "end_turn", true),
+      assistant(2, use("t1", "Bash"), "tool_use", true),
+    ]),
     "waiting on you 11m",
   )
 })
@@ -211,7 +306,10 @@ test("page 1's attention line ranks what needs a look and drops what doesn't fit
 
   dockerTrouble()
   const waiting = session(77)
-  claude.readTranscript(waiting, end(14 * 60))
+  claude.readTranscript(
+    waiting,
+    [assistant(14 * 60 + 1, said("Ship it?")), end(14 * 60)].join("\n"),
+  )
   claude.claudeSessions.set(77, waiting)
   agentSessions.set("claude", {
     sessions: 1,
@@ -247,6 +345,21 @@ test("page 1's attention line ranks what needs a look and drops what doesn't fit
   assert.equal(wide.app.cell(0, 0).fg, RED, "a container restarting this often is urgent")
   const narrow = drawn(70).line.trimEnd()
   assert.equal(narrow, "⚠ 2 containers restarting (worker ×14) · web unhealthy 20m +2")
+
+  // A finished session is counted as idle beside the wait; alone, it is no warning.
+  const finished = session(78)
+  claude.readTranscript(finished, [assistant(30 * 60 + 1, said("Done.")), end(30 * 60)].join("\n"))
+  claude.claudeSessions.set(78, finished)
+  const group = agentSessions.get("claude")?.groups[0]
+  group?.pids?.push(78)
+  assert.equal(attention(AT).at(-1)?.text, "claude/ADR waiting on you 14m · 1 idle")
+  claude.claudeSessions.delete(77)
+  assert.ok(
+    !attention(AT).some((issue) => /idle|waiting/.test(issue.text)),
+    "idle alone says nothing",
+  )
+  claude.claudeSessions.set(77, waiting)
+  claude.claudeSessions.delete(78)
 
   const model = newModel("gone", "llama.cpp", "llama.cpp", "gone-7b")
   model.reachable = false

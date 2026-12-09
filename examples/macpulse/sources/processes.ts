@@ -14,6 +14,7 @@ import {
   agentCli,
   agentSessions,
   isAgentHost,
+  isHeadless,
   sampleSessions,
   type SessionProcess,
   type SessionRoot,
@@ -188,7 +189,10 @@ function cpuSeconds(text: string) {
 
 /** A process's CPU %: ps's own, or what its CPU time grew by since the last sample, if more. */
 function processCpu(percent: number, time: number, before: number | undefined, elapsed: number) {
-  return Math.max(percent, before !== undefined && elapsed >= 0.5 ? ((time - before) / elapsed) * 100 : 0)
+  return Math.max(
+    percent,
+    before !== undefined && elapsed >= 0.5 ? ((time - before) / elapsed) * 100 : 0,
+  )
 }
 
 async function sampleProcesses() {
@@ -265,7 +269,7 @@ async function sampleProcesses() {
     // Up to the first process already known, or an app of its own, then back down.
     const chain: number[] = []
     let owner: AgentOwner | null = null
-    for (let pid = start; chain.length < 32; ) {
+    for (let pid = start; chain.length < 32;) {
       const row = rows.get(pid)
       const known = agentTree.get(pid)
       if (pid <= 1 || !row || known !== undefined) {
@@ -291,6 +295,7 @@ async function sampleProcesses() {
         sessionRoots.set(pid, {
           agent,
           background: Boolean(owner?.host) || startedInBackground(path, args),
+          headless: isHeadless(args),
         })
         owner = { agent, session: pid, host: false }
       }

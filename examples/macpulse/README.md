@@ -95,7 +95,7 @@ Sources sample the Mac and write what they find into shared state. Panels read t
 - `tracing/browsers.ts` counts agent-browser's daemons and the Chrome for Testing each one starts into sessions, and adds the sessions up by agent and project.
 - `tracing/omp.ts` names omp sessions by the title omp gave them, through the terminal they run in or, without one, the folder omp keeps their sessions in.
 - `tracing/turns.ts` reads each omp session's replies, compactions, tool runs and your messages from the end of its session file, numbers and names only.
-- `tracing/claude.ts` maps each Claude Code session to its transcript and says whether it's working, thinking or waiting on you, from record types, times and tool names only. `tracing/claude-usage.ts` adds up its tokens and notes its model.
+- `tracing/claude.ts` maps each Claude Code session to its transcript and says whether it's working, thinking, waiting on you or idle, from record types, times and tool names, plus one yes or no from its last reply: does it ask you something (a closing question, or a `needs input:` line). A session at rest waits on you only then, in AskUserQuestion, or when it's an ADR ticket writer whose dossier's newest `next:` line in LOG.md names Jack; anything else at rest is idle (finished, or waiting on someone else), and a headless `claude -p` or coordinator run never waits on you. `tracing/claude-usage.ts` adds up its tokens and notes its model.
 - `tracing/quota.ts` reads the cloud quotas omp records in its database, without account details.
 - `tracing/hour.ts` works out where each session's time went over a window.
 - `tracing/ports.ts` lists listening ports with how far each reaches, what's behind it and who is connected, with secrets in command lines redacted.

@@ -364,6 +364,12 @@ function claudeLane(
   lane.started = spans[0]?.from ?? start
   const last = spans[spans.length - 1]
   lane.waitingSince = last && last.kind === WAITING && last.to >= to - 2000 ? last.from : 0
+  // Read back from a transcript, every turn's end is a wait; one going on now only counts while
+  // the session is blocked on you, not when it finished or waits on someone else.
+  const live = claudeSessions.get(pid)
+  if (lane.waitingSince && live && now() - to < 5000 && claudeState(live, to).state !== "waiting") {
+    lane.waitingSince = 0
+  }
   lane.raw = raw
   lane.spans = flatten(raw, start, to)
   lane.totals = totalsOf(lane.spans)

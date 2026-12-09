@@ -286,22 +286,29 @@ function shortName(lane: Lane, width = 18) {
   return truncate(lane.name.replace(/^(claude|omp) · /, ""), width)
 }
 
-/** The sessions that did nothing but wait or idle, as one line: "5 Claude sessions waited on you all hour · longest tui 3h". */
+/**
+ * The sessions that did nothing but wait or idle, as one line: "2 Claude sessions waited on you all
+ * hour · longest tui 3h · 6 idle". Only a session still blocked on you waited on you; the rest are
+ * idle: finished, or waiting on someone else.
+ */
 function quietLine(quiet: Lane[]) {
   if (!quiet.length) {
     return ""
   }
   const agents = new Set(quiet.map((lane) => lane.agent))
   const agent = agents.size === 1 ? (agents.has("claude") ? "Claude " : "omp ") : ""
-  const noun = `${quiet.length} ${agent}session${quiet.length === 1 ? "" : "s"}`
+  const nounOf = (count: number) => `${count} ${agent}session${count === 1 ? "" : "s"}`
   const waits = waitsOf(quiet)
   if (!waits.longest) {
-    return `${noun} sat idle ${WINDOW_ALL[time.window]}`
+    return `${nounOf(quiet.length)} sat idle ${WINDOW_ALL[time.window]}`
   }
-  const whole = quiet.every((lane) => lane.waitingSince && lane.waitingSince <= time.from)
+  const waited = quiet.filter((lane) => lane.waitingSince)
+  const idle = quiet.length - waited.length
+  const whole = waited.every((lane) => lane.waitingSince <= time.from)
   const when = whole ? WINDOW_ALL[time.window] : `in the ${WINDOW_NAMES[time.window]}`
   const longest = took(time.to - waits.longest.waitingSince)
-  return `${noun} waited on you ${when} · longest ${shortName(waits.longest)} ${longest}`
+  const rest = idle ? ` · ${idle} idle` : ""
+  return `${nounOf(waited.length)} waited on you ${when} · longest ${shortName(waits.longest)} ${longest}${rest}`
 }
 
 /** The lanes in the order drawn: omp's sessions and Claude's apart, the busier group first, each busiest first. */
