@@ -887,3 +887,30 @@ test("without an agent's replies there is no story band", () => {
   assert.ok(!lines.some((line) => line.includes("replies · last 10m")))
   assert.ok(!lines[1]?.includes("▌"))
 })
+
+function ompReply(stop: string, output: number, end: number) {
+  return JSON.stringify({
+    type: "message",
+    message: {
+      role: "assistant",
+      content: [],
+      provider: "omlx",
+      model: "m",
+      usage: { input: output ? 100 : 0, output, cacheRead: output ? 30000 : 0 },
+      stopReason: stop,
+      duration: output ? 9000 : 0,
+      ttft: output ? 500 : 0,
+      completedAt: end,
+    },
+  })
+}
+
+test("a stopped reply counts nothing: the context and speed are the last real reply's", async () => {
+  const { turnOf } = await import("../../../examples/macpulse/sources/tracing/turns.ts")
+  const { lastMeasured } = await import("../../../examples/macpulse/ui/turns.ts")
+  const real = turnOf(ompReply("toolUse", 900, 1000))
+  const stopped = turnOf(ompReply("aborted", 0, 2000))
+  assert.equal(stopped?.ms, 0)
+  const work = { turns: [real, stopped], compactions: [] } as never
+  assert.equal(lastMeasured(work), real)
+})

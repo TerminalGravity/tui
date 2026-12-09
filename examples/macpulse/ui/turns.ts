@@ -46,9 +46,20 @@ function liveSince(model: LocalModel) {
   return now()
 }
 
+/** The latest reply that got as far as reading its prompt; a stopped one counts nothing. */
+function lastMeasured(work: AgentWork) {
+  for (let at = work.turns.length - 1; at >= 0; at--) {
+    const turn = work.turns[at]
+    if (turn && turn.context > 0) {
+      return turn
+    }
+  }
+  return undefined
+}
+
 /** The context after the latest reply or compaction, whichever came last. */
 function contextNow(work: AgentWork) {
-  const turn = work.turns[work.turns.length - 1]
+  const turn = lastMeasured(work)
   const squeeze = work.compactions[work.compactions.length - 1]
   if (squeeze && (!turn || squeeze.at > turn.end)) {
     return squeeze.after
@@ -106,8 +117,16 @@ function drawStory(frame: Frame, rect: Rect) {
     ? `generating · ${compactDuration(Math.max(1, (now() - liveSince(model)) / 1000))}`
     : last?.stop === "toolUse"
       ? `running a tool · ${compactDuration(since)}`
-      : `replied ${compactDuration(since)} ago`
-  const phaseColor = live ? GREEN : last?.stop === "toolUse" ? TEAL : MUTED
+      : last?.stop === "aborted"
+        ? `stopped ${compactDuration(since)} ago`
+        : `replied ${compactDuration(since)} ago`
+  const phaseColor = live
+    ? GREEN
+    : last?.stop === "toolUse"
+      ? TEAL
+      : last?.stop === "aborted"
+        ? AMBER
+        : MUTED
   const right = rect.x + rect.columns - phase.length - 1
   const via = model.owner === model.engine ? model.engine : `${model.engine} via ${model.owner}`
   x = text(
@@ -159,10 +178,11 @@ function drawStory(frame: Frame, rect: Rect) {
       color: work.compacted >= 3 ? PINK : MUTED,
     })
   }
-  const rate = last ? turnRate(last) : 0
-  if (last && rate) {
+  const measured = lastMeasured(work)
+  const rate = measured ? turnRate(measured) : 0
+  if (measured && rate) {
     parts.push({
-      text: `last reply ${rate.toFixed(0)} tok/s, first token ${(last.ttft / 1000).toFixed(1)}s`,
+      text: `last reply ${rate.toFixed(0)} tok/s, first token ${(measured.ttft / 1000).toFixed(1)}s`,
       color: TEXT,
     })
   }
@@ -187,8 +207,8 @@ function columnOf(time: number, start: number, columns: number) {
 
 /**
  * The last ten minutes of an agent's replies: a legend; the context it carried, `tall` rows high,
- * with ✂ where it was compacted; each reply as ▒ reading then █ writing; and the time. Returns
- * the rows it took.
+ * with ✂ where it was compacted; each reply as ▒ reading then █ writing, × where one was stopped;
+ * and the time. Returns the rows it took.
  */
 function drawTurns(
   frame: Frame,
@@ -204,7 +224,7 @@ function drawTurns(
   const start = at - WINDOW
   const cell = WINDOW / columns
   text(frame, inner.x, y, "replies · last 10m", { fg: FAINT }, inner)
-  const legend = "▒ reading  █ writing  ✂ compacted"
+  const legend = "▒ reading  █ writing  ✂ compacted  × stopped"
   text(frame, inner.x + columns - legend.length, y, legend, { fg: FAINT }, inner)
 
   // The context, as a sawtooth: it climbs with each reply and drops at each compaction.
@@ -257,6 +277,11 @@ function drawTurns(
     if (one.end < start) {
       continue
     }
+    if (!one.ms) {
+      const column = Math.min(columns - 1, columnOf(one.end, start, columns))
+      text(frame, inner.x + column, lane, "×", { fg: RED, bold: true }, inner)
+      continue
+    }
     const begin = one.end - one.ms
     const first = columnOf(Math.max(start, begin), start, columns)
     const read = columnOf(Math.max(start, begin + one.ttft), start, columns)
@@ -294,4 +319,4 @@ function drawTurns(
   return rows + 3
 }
 
-export { drawStory, drawTurns, storyOf }
+export { drawStory, drawTurns, lastMeasured, storyOf }

@@ -3,7 +3,7 @@ import { SELF } from "../../core/host.ts"
 import { state } from "../../core/state.ts"
 import { run } from "../../core/io.ts"
 import { type LocalModel, models } from "../models/model.ts"
-import { appOfPid } from "../processes.ts"
+import { appOfPid, processArgs } from "../processes.ts"
 import { containers, sampleContainers } from "./containers.ts"
 import { noteActivity } from "./activity.ts"
 import { isJob, jobs } from "./jobs.ts"
@@ -93,7 +93,12 @@ async function sampleClients() {
   const callerPids = [...new Set(links.map((link) => link.pid))]
   await Promise.all([
     askResponsible(callerPids.filter((one) => appOfPid.get(one) === "WebKit")),
-    askOmp(callerPids.filter((one) => appOfPid.get(one) === "omp")),
+    // Every omp session, calling now or not: between replies it may hold no connection at all.
+    askOmp(
+      [...appOfPid]
+        .filter(([one, app]) => app === "omp" && !processArgs.get(one)?.includes("__omp_worker"))
+        .map(([one]) => one),
+    ),
   ])
   await sampleTurns()
   // Any macpulse polls the model servers to see what they hold: that isn't anyone using a model.

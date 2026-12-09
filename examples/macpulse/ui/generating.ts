@@ -15,6 +15,7 @@ import { type LocalModel, models } from "../sources/models/model.ts"
 import { gpuOf, openOf, statusOf } from "../sources/models/status.ts"
 import { callerCount, whoOf } from "../sources/tracing/activity.ts"
 import { turnRate, workOf } from "../sources/tracing/turns.ts"
+import { lastMeasured } from "./turns.ts"
 
 // Now generating: the busiest model, who it's working for and how fast, like a player's now
 // playing. What it says is worked out twice a second; drawing it only reads that.
@@ -147,7 +148,8 @@ function refresh() {
   card.kind = status === "reading prompt" ? "reading" : "generating"
   card.speed = top.rate > 0 ? top.rate.toFixed(1) : ""
   if (!card.speed && card.kind === "generating") {
-    const reply = workOf(top)?.turns.at(-1)
+    const work = workOf(top)
+    const reply = work ? lastMeasured(work) : undefined
     const measured = reply ? turnRate(reply) : 0
     const usual = measured
       ? `last reply ${measured.toFixed(1)} tok/s`
