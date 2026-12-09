@@ -32,7 +32,7 @@
     "vm_stat": "run/vm_stat.txt",
     "sysctl -n vm.swapusage": "run/swapusage.txt",
     "sysctl -n kern.memorystatus_vm_pressure_level": "run/pressure.txt",
-    "ps -Ao pid=,ppid=,pcpu=,rss=,comm=": "run/ps-comm.txt",
+    "ps -Ao pid=,ppid=,pcpu=,time=,rss=,comm=": "run/ps-comm.txt",
     "docker ps -a --format {{.Names}}\t{{.Status}}": "run/docker-ps-status.txt"
   },
   "stream": {

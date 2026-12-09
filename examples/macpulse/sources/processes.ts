@@ -170,23 +170,55 @@ function scriptOf(args: string) {
 // The command line of every process, from the models' sampler, which reads them anyway.
 const processArgs = new Map<number, string>()
 
+// Each process's CPU time at the last sample. ps's own %cpu decays and reads 0 for a daemon that
+// works in bursts, so the CPU time a process gained since then counts too.
+let cpuTimes = new Map<number, number>()
+let spareTimes = new Map<number, number>()
+let cpuTimesAt = 0
+
+/** Seconds of CPU time from ps's "time" column: [days-][hours:]minutes:seconds. */
+function cpuSeconds(text: string) {
+  const dash = text.indexOf("-")
+  let total = 0
+  for (const part of text.slice(dash + 1).split(":")) {
+    total = total * 60 + Number(part)
+  }
+  return dash > 0 ? total + Number(text.slice(0, dash)) * 86400 : total
+}
+
+/** A process's CPU %: ps's own, or what its CPU time grew by since the last sample, if more. */
+function processCpu(percent: number, time: number, before: number | undefined, elapsed: number) {
+  return Math.max(percent, before !== undefined && elapsed >= 0.5 ? ((time - before) / elapsed) * 100 : 0)
+}
+
 async function sampleProcesses() {
   const [out] = await Promise.all([
-    run("ps", ["-Ao", "pid=,ppid=,pcpu=,rss=,comm="]),
+    run("ps", ["-Ao", "pid=,ppid=,pcpu=,time=,rss=,comm="]),
     sampleGpuClients(),
   ])
   const rows = new Map<number, { ppid: number; cpu: number; rss: number; path: string }>()
+  const sampledAt = now()
+  const elapsed = (sampledAt - cpuTimesAt) / 1000
+  spareTimes.clear()
   for (const line of out.split("\n")) {
-    const match = line.trim().match(/^(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(.*)$/)
+    const match = line.trim().match(/^(\d+)\s+(\d+)\s+([\d.]+)\s+([\d:.-]+)\s+(\d+)\s+(.*)$/)
     if (match) {
-      rows.set(Number(match[1]), {
+      const pid = Number(match[1])
+      const time = cpuSeconds(match[4] ?? "")
+      const before = cpuTimes.get(pid)
+      spareTimes.set(pid, time)
+      rows.set(pid, {
         ppid: Number(match[2]),
-        cpu: Number(match[3]),
-        rss: Number(match[4]) * 1024,
-        path: match[5] ?? "",
+        cpu: processCpu(Number(match[3]), time, before, elapsed),
+        rss: Number(match[5]) * 1024,
+        path: match[6] ?? "",
       })
     }
   }
+  const last = cpuTimes
+  cpuTimes = spareTimes
+  spareTimes = last
+  cpuTimesAt = sampledAt
   state.processCount = rows.size
   parents.clear()
   for (const [pid, row] of rows) {
@@ -414,10 +446,12 @@ function quitWorthy(app: AppUsage) {
 export {
   appOfPid,
   bundleOf,
+  cpuSeconds,
   docker,
   isSystem,
   parents,
   processArgs,
+  processCpu,
   quiet,
   quitWorthy,
   sampleProcesses,

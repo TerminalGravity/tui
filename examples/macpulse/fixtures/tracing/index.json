@@ -28,7 +28,7 @@
     "pmset -g": "run/pmset.txt",
     "notifyutil -g com.apple.system.thermalpressurelevel": "run/thermal.txt",
     "df -k /System/Volumes/Data": "run/df.txt",
-    "ps -Ao pid=,ppid=,pcpu=,rss=,comm=": "run/ps-comm.txt",
+    "ps -Ao pid=,ppid=,pcpu=,time=,rss=,comm=": "run/ps-comm.txt",
     "ps -Ao pid=,etime=,pcpu=,rss=,args=": "run/ps-args.txt",
     "ioreg -r -c AGXDeviceUserClient -l": [
       "run/agx-clients-0.txt",

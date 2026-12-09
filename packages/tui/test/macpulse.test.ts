@@ -681,3 +681,17 @@ test("macpulse says which app is in front, in the header and on its row", async 
   const unknown = readFileSync(join(tracing, "screen.txt"), "utf8")
   assert.ok(!unknown.includes("▸ in ") && !unknown.includes("│▸ kernel_task"), "no app in front is no mark, not pid 0's")
 })
+
+// ps's %cpu decays, and reads 0 for a daemon that works in bursts between samples; the CPU time
+// it gained since the last sample still counts.
+test("macpulse counts a bursty process's CPU time, not only ps's %cpu", async () => {
+  const { cpuSeconds, processCpu } = await import("../../../examples/macpulse/sources/processes.ts")
+  assert.equal(cpuSeconds("0:01.50"), 1.5)
+  assert.equal(cpuSeconds("1504:13.89"), 90253.89)
+  assert.equal(cpuSeconds("2:03:04.00"), 7384)
+  assert.equal(cpuSeconds("1-00:00:01.00"), 86401)
+  assert.equal(Math.round(processCpu(0, 106.6, 100, 10)), 66)
+  assert.equal(processCpu(12, 100, 100, 10), 12)
+  assert.equal(processCpu(3, 500, undefined, 10), 3)
+  assert.equal(processCpu(0, 101, 100, 0.1), 0)
+})

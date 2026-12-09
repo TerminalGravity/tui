@@ -36,7 +36,7 @@
     "ioreg -rn AppleSmartBattery": "../demo/run/battery.txt",
     "pmset -g": "../demo/run/pmset.txt",
     "notifyutil -g com.apple.system.thermalpressurelevel": "../demo/run/thermal.txt",
-    "ps -Ao pid=,ppid=,pcpu=,rss=,comm=": "../demo/run/ps-comm.txt",
+    "ps -Ao pid=,ppid=,pcpu=,time=,rss=,comm=": "../demo/run/ps-comm.txt",
     "ps -Ao pid=,etime=,pcpu=,rss=,args=": "../demo/run/ps-args.txt",
     "ioreg -r -c AGXDeviceUserClient -l": [
       "../demo/run/agx-clients-0.txt",

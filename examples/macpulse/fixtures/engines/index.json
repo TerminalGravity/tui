@@ -16,7 +16,7 @@
     "sysctl -n vm.swapusage": "run/swapusage.txt",
     "sysctl -n kern.memorystatus_vm_pressure_level": "run/pressure.txt",
     "df -k /System/Volumes/Data": "run/df.txt",
-    "ps -Ao pid=,ppid=,pcpu=,rss=,comm=": "run/ps-comm.txt",
+    "ps -Ao pid=,ppid=,pcpu=,time=,rss=,comm=": "run/ps-comm.txt",
     "ps -Ao pid=,etime=,pcpu=,rss=,args=": "run/ps-args.txt",
     "top -l 1 -stats pid,mem,power": "run/top.txt",
     "curl -s -m 1 http://127.0.0.1:8090/props": "run/llama-props.txt",
