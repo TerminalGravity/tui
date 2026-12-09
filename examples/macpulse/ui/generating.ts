@@ -14,6 +14,7 @@ import { AMBER, FAINT, GREEN, MUTED, TEAL, TEXT } from "../core/theme.ts"
 import { type LocalModel, models } from "../sources/models/model.ts"
 import { gpuOf, openOf, statusOf } from "../sources/models/status.ts"
 import { callerCount, whoOf } from "../sources/tracing/activity.ts"
+import { turnRate, workOf } from "../sources/tracing/turns.ts"
 
 // Now generating: the busiest model, who it's working for and how fast, like a player's now
 // playing. What it says is worked out twice a second; drawing it only reads that.
@@ -146,8 +147,13 @@ function refresh() {
   card.kind = status === "reading prompt" ? "reading" : "generating"
   card.speed = top.rate > 0 ? top.rate.toFixed(1) : ""
   if (!card.speed && card.kind === "generating") {
-    const usual =
-      top.lastRate > 0 ? `usually ${top.lastRate.toFixed(1)} tok/s` : "speed not reported"
+    const reply = workOf(top)?.turns.at(-1)
+    const measured = reply ? turnRate(reply) : 0
+    const usual = measured
+      ? `last reply ${measured.toFixed(1)} tok/s`
+      : top.lastRate > 0
+        ? `usually ${top.lastRate.toFixed(1)} tok/s`
+        : "speed not reported"
     card.line = top.status ? `${top.status} · ${usual}` : usual
   }
   // The deepest conversation it's writing, or else reading.

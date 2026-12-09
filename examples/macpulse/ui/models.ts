@@ -16,6 +16,8 @@ import { slowdowns, speedStats } from "../sources/speed.ts"
 import { activity } from "../sources/tracing/activity.ts"
 import { clientsOf, servers } from "../sources/tracing/clients.ts"
 import { jobLeft, jobSilent, jobsOf, jobStalled } from "../sources/tracing/jobs.ts"
+import { workOf } from "../sources/tracing/turns.ts"
+import { drawTurns } from "./turns.ts"
 import { label, meterRow, panel } from "./widgets.ts"
 
 /** What's serving outside any app, wrapped over `rows` lines: "serving  :8797 python · webhook · …". */
@@ -463,7 +465,13 @@ function drawModels(frame: Frame, rect: Rect) {
   text(frame, inner.x, bottom - 2, session, { fg: MUTED }, inner)
   const room = Math.min(2, bottom - 3 - y)
   drawServers(frame, inner, bottom - 2 - room, room)
-  drawActivity(frame, inner, y + 1, bottom - 3 - room - y)
+  // An agent's replies, on a timeline, when there's room for them and a few recent runs.
+  const work = workOf(model)
+  // The context chart grows into the room, leaving a few rows for recent runs.
+  const free = bottom - 3 - room - y
+  const turns =
+    work && free >= 9 ? drawTurns(frame, inner, y + 1, Math.min(6, free - 7), model, work) + 1 : 0
+  drawActivity(frame, inner, y + 1 + turns, bottom - 3 - room - y - turns)
   const meta = [
     model.engine === "llama.cpp" && model.build ? `llama.cpp ${model.build}` : "",
     model.endpoint.replace(/^https?:\/\//, ""),

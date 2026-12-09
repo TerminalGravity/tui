@@ -761,7 +761,7 @@ test("an omp session is named by its title, and a server's own app is listed onc
   )
   // omp holds two connections and oMLX's app three: each is one caller, and the app comes last.
   assert.equal(found.clients, "omp · Harness: make the broker reconnect, oMLX app")
-  // oMLX says a request is running; its totals only give an average speed.
+  // oMLX says a request is running; omp's own record of its last reply gives the speed.
   assert.equal(found.status, "busy")
   const lines = found.screen as string[]
   assert.ok(lines.some((line) => line.includes("Demo-35B-A3B-oQ8e-mtp for omp · Harness")))
@@ -769,7 +769,7 @@ test("an omp session is named by its title, and a server's own app is listed onc
     lines.some((line) => line.includes("│for omp · Harness")),
     "the generating card",
   )
-  assert.ok(lines.some((line) => line.includes("busy · usually 84.4 tok/s")))
+  assert.ok(lines.some((line) => line.includes("busy · last reply 83.3 tok/s")))
 })
 
 test("omp's title loses its icon glyph and stays one short line", async () => {
@@ -790,4 +790,100 @@ test("omp's worker daemon is part of its session, not a session of its own", asy
     agentCli("/Users/demo/.local/bin/omp", "/Users/demo/.local/bin/omp __omp_worker_daemon"),
     "",
   )
+})
+
+// An agent's replies, read from the end of omp's session file. A reply's own numbers come after
+// its conversation, where a look-alike key in the conversation is escaped or nested in a tool's
+// arguments, so only the reply's are read.
+test("an omp reply's numbers come from its own metadata, never from its conversation", async () => {
+  const { compactionOf, startedOf, turnOf, turnRate } =
+    await import("../../../examples/macpulse/sources/tracing/turns.ts")
+  const content = [
+    {
+      type: "thinking",
+      thinking: 'a "provider":"fake","model":"x","usage":{"input":9',
+      duration: 1,
+    },
+    { type: "toolCall", arguments: { duration: 5, completedAt: 7 } },
+  ]
+  const reply = JSON.stringify({
+    type: "message",
+    message: {
+      role: "assistant",
+      content,
+      provider: "omlx",
+      model: "Qwen4-35B",
+      usage: { input: 400, output: 1000, cacheRead: 40000 },
+      stopReason: "toolUse",
+      duration: 11000,
+      ttft: 1000,
+      completedAt: 5000,
+    },
+  })
+  const turn = turnOf(reply)
+  assert.deepEqual(turn, {
+    end: 5000,
+    ms: 11000,
+    ttft: 1000,
+    output: 1000,
+    context: 41400,
+    stop: "toolUse",
+  })
+  assert.equal(turn && turnRate(turn), 100)
+  // A user's message, a reply cut short and a huge line with no metadata are no replies.
+  assert.equal(
+    turnOf(JSON.stringify({ type: "message", message: { role: "user", content } })),
+    undefined,
+  )
+  assert.equal(turnOf(reply.slice(0, reply.indexOf('"usage"'))), undefined)
+  assert.equal(
+    turnOf(
+      `{"type":"message","message":{"role":"assistant","content":"${"x".repeat(1_000_000)}"}}`,
+    ),
+    undefined,
+  )
+
+  const squeeze = JSON.stringify({
+    type: "compaction",
+    timestamp: "2026-04-20T09:50:00.000Z",
+    summary: '"tokensBefore":1,"tokensAfter":2',
+    tokensBefore: 60000,
+    tokensAfter: 25000,
+  })
+  assert.deepEqual(compactionOf(squeeze), {
+    at: Date.parse("2026-04-20T09:50:00.000Z"),
+    before: 60000,
+    after: 25000,
+  })
+  assert.equal(compactionOf(reply), undefined)
+  assert.equal(
+    startedOf("/s/-code/2026-12-09T17-15-22-543Z_01a2.jsonl"),
+    Date.parse("2026-12-09T17:15:22.543Z"),
+  )
+  assert.equal(startedOf("/s/notes.jsonl"), 0)
+})
+
+test("the story band tells who drives a model, how full its context is and how often it was squeezed", () => {
+  const found = probe(`return { screen: screen() }`, studioOmp)
+  const lines = found.screen as string[]
+  const story = lines.findIndex((line) =>
+    line.includes("omp · Harness: make the broker reconnect  →  Demo-35B-A3B-oQ8e-mtp"),
+  )
+  assert.equal(story, 1, "right under the header")
+  assert.ok(lines[1]?.includes("generating"))
+  assert.ok(lines[2]?.includes("ctx ▰▰▰▰▰▰▰▰▱▱ 55.5K of 64K"))
+  assert.ok(lines[2]?.includes("compacted 2× in 20m, last 57.5K → 24.0K"))
+  assert.ok(lines[2]?.includes("last reply 83 tok/s, first token 2.0s"))
+  // The replies' timeline: the context climbing and cut at the compaction, and each reply.
+  const timeline = lines.findIndex((line) => line.includes("replies · last 10m"))
+  assert.ok(timeline > 0)
+  assert.ok(lines.slice(timeline, timeline + 9).some((line) => line.includes("✂")))
+  assert.ok(lines.slice(timeline, timeline + 9).some((line) => line.includes("10m ago")))
+})
+
+test("without an agent's replies there is no story band", () => {
+  const found = probe(`return { screen: screen() }`)
+  const lines = found.screen as string[]
+  assert.ok(!lines.some((line) => line.includes("replies · last 10m")))
+  assert.ok(!lines[1]?.includes("▌"))
 })

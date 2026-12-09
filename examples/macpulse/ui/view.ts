@@ -15,6 +15,7 @@ import { drawNetwork } from "./network.ts"
 import { drawPower } from "./power.ts"
 import { drawThermals } from "./thermals.ts"
 import { drawTrouble } from "./trouble.ts"
+import { drawStory, storyOf } from "./turns.ts"
 
 function view(frame: Frame) {
   const glide = Math.min(1, frame.delta / 250)
@@ -28,9 +29,11 @@ function view(frame: Frame) {
   }
 
   const warning = showTrouble()
-  const [header, banner, top, middle, bottom, footer] = split(frame.rect, "rows", [
+  const told = frame.rect.rows >= 30 && storyOf() !== undefined
+  const [header, banner, story, top, middle, bottom, footer] = split(frame.rect, "rows", [
     1,
     warning ? 2 : 0,
+    told ? 2 : 0,
     -3,
     8,
     -6,
@@ -41,6 +44,9 @@ function view(frame: Frame) {
   }
   if (banner && warning) {
     drawTrouble(frame, banner)
+  }
+  if (story && told) {
+    drawStory(frame, story)
   }
   if (top) {
     const [cpu, gpu] = split(top, "columns", [-1, -1])

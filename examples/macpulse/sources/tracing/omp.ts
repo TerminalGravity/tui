@@ -22,8 +22,8 @@ function isText(point: number) {
   )
 }
 
-/** What each omp session is called: pid to "omp · title", asked again every 30 seconds. */
-const ompNames = new Map<number, { name: string; at: number }>()
+/** Each omp session by pid: what it's called, its title, and its session file, asked every 30s. */
+const ompNames = new Map<number, { name: string; title: string; path: string; at: number }>()
 
 // The title's JSON string, and what its escapes stand for. It's read without JSON.parse, so
 // nothing but the one string is taken from the line.
@@ -81,12 +81,17 @@ async function askOmp(pids: number[]) {
         const [cwd = "", file = ""] = pointer.split("\n")
         const title = file.endsWith(".jsonl") ? ompTitle(await run("head", ["-n", "1", file])) : ""
         const about = title || projectOf(cwd)
-        ompNames.set(Number(pid), { name: about ? `omp · ${about}` : "omp", at })
+        ompNames.set(Number(pid), {
+          name: about ? `omp · ${about}` : "omp",
+          title,
+          path: file.endsWith(".jsonl") ? file : "",
+          at,
+        })
       }),
   )
   for (const pid of asking) {
     if (!ompNames.has(pid)) {
-      ompNames.set(pid, { name: "omp", at })
+      ompNames.set(pid, { name: "omp", title: "", path: "", at })
     }
   }
 }
@@ -96,4 +101,4 @@ function ompName(pid: number) {
   return ompNames.get(pid)?.name ?? "omp"
 }
 
-export { askOmp, ompName, ompTitle }
+export { askOmp, ompName, ompNames, ompTitle }

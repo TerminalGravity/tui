@@ -8,6 +8,7 @@ import { containers, sampleContainers } from "./containers.ts"
 import { noteActivity } from "./activity.ts"
 import { isJob, jobs } from "./jobs.ts"
 import { askOmp, ompName } from "./omp.ts"
+import { sampleTurns } from "./turns.ts"
 
 // A web view's networking and content processes are launchd's children, named only WebKit. The
 // app they work for is the one macOS holds responsible for them, which only a private libsystem
@@ -94,6 +95,7 @@ async function sampleClients() {
     askResponsible(callerPids.filter((one) => appOfPid.get(one) === "WebKit")),
     askOmp(callerPids.filter((one) => appOfPid.get(one) === "omp")),
   ])
+  await sampleTurns()
   // Any macpulse polls the model servers to see what they hold: that isn't anyone using a model.
   const callers = (port: number, except: number) =>
     links.filter(
