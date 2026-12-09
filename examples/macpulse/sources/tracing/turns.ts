@@ -74,6 +74,72 @@ interface AgentWork {
   /** Every compaction in the session, not only the recent ones read. */
   compacted: number
   size: number
+  /** The model's side calls, like naming the session: when, what for, their tokens and time. */
+  side: SideCall[]
+  /** The thinking effort it was last set to, "" when not told. */
+  effort: string
+  /** Each model it was switched to, in order. */
+  models: string[]
+  /** How many times it was given a new title. */
+  retitles: number
+  /** The version of omp that wrote it, "" when not told. */
+  version: string
+}
+
+/** A call omp made to the model beside the conversation, like a title: numbers only. */
+interface SideCall {
+  at: number
+  purpose: string
+  input: number
+  output: number
+  cached: number
+  ms: number
+}
+
+// The session's own records, by their heads alone: a model or effort set, a new title (only
+// that there was one), and a side call's purpose and numbers, which come before what it said.
+const SESSION_HEADS = [
+  '^\\{"type":"(model_change|thinking_level_change|title_change)","id":"[^"]*","parentId":(null|"[^"]*"),"timestamp":"[^"]+","runtime":\\{"version":"[^"]+"\\},("model":"[^"]+"|"thinkingLevel":"[a-z]+"|"title")',
+  '^\\{"type":"model_usage","id":"[^"]*","parentId":(null|"[^"]*"),"timestamp":"[^"]+","runtime":\\{"version":"[^"]+"\\},"purpose":"[A-Za-z_-]+","api":"[^"]*","provider":"[^"]*","model":"[^"]*","usage":\\{"input":[0-9]+,"output":[0-9]+,"cacheRead":[0-9]+[^{}]*(\\{[^{}]*\\})?\\},"stopReason":"[A-Za-z]+","duration":[0-9.e+-]+',
+].join("|")
+const SESSION_HEAD =
+  /^\{"type":"(\w+)","id":"[^"]*","parentId":(?:null|"[^"]*"),"timestamp":"([^"]+)","runtime":\{"version":"([^"]+)"\},(?:"model":"([^"]+)"|"thinkingLevel":"([a-z]+)"|"title"|"purpose":"([A-Za-z_-]+)")/
+const SIDE_USAGE =
+  /"usage":\{"input":(\d+),"output":(\d+),"cacheRead":(\d+).*"duration":(\d+(?:\.\d+)?(?:e[+-]?\d+)?)$/
+
+/** Reads the session's own records' heads, from grep's output, into `work`. */
+function readSession(work: AgentWork, heads: string) {
+  work.side = []
+  work.models = []
+  work.retitles = 0
+  for (const line of heads.split("\n")) {
+    const head = line.match(SESSION_HEAD)
+    if (!head) {
+      continue
+    }
+    work.version = head[3] ?? work.version
+    const at = Date.parse(head[2] ?? "") || 0
+    if (head[1] === "model_change") {
+      work.models.push(head[4] ?? "")
+    } else if (head[1] === "thinking_level_change") {
+      work.effort = head[5] ?? work.effort
+    } else if (head[1] === "title_change") {
+      work.retitles++
+    } else if (head[1] === "model_usage") {
+      const usage = line.match(SIDE_USAGE)
+      if (usage) {
+        work.side.push({
+          at,
+          purpose: head[6] ?? "",
+          input: Number(usage[1]),
+          output: Number(usage[2]),
+          cached: Number(usage[3]),
+          ms: Number(usage[4]),
+        })
+      }
+    }
+  }
+  work.side = work.side.slice(-KEEP * 4)
 }
 
 const works = new Map<number, AgentWork>()
@@ -284,6 +350,11 @@ async function sampleTurns() {
           tools: [],
           asks: [],
           compacted: 0,
+          side: [],
+          effort: "",
+          models: [],
+          retitles: 0,
+          version: "",
           size: -1,
         }
         works.set(pid, work)
@@ -295,11 +366,13 @@ async function sampleTurns() {
         return
       }
       work.size = size
-      const [tail, count] = await Promise.all([
+      const [tail, count, heads] = await Promise.all([
         run("tail", ["-n", TAIL, session.path]),
         run("grep", ["-c", '^{"type":"compaction"', session.path]),
+        run("grep", ["-oE", SESSION_HEADS, session.path]),
       ])
       readWork(work, tail)
+      readSession(work, heads)
       work.compacted = Number(count.trim()) || work.compactions.length
     }),
   )
@@ -420,6 +493,9 @@ function sinceLast(work: AgentWork) {
 }
 
 export {
+  readSession,
+  SESSION_HEADS,
+  type SideCall,
   type After,
   afterOf,
   type AgentWork,

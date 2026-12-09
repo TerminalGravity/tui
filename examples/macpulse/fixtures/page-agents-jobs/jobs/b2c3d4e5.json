@@ -1,0 +1,33 @@
+{
+  "state": "blocked",
+  "detail": "Needs a yes before tagging v2.4",
+  "tempo": "blocked",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": []
+  },
+  "tokens": 51000,
+  "output": null,
+  "children": null,
+  "linkScanOffset": 0,
+  "linkScanPath": "",
+  "template": "default",
+  "respawnFlags": [],
+  "intent": "SECRET-INTENT (made-up words the person typed)",
+  "name": "Release notes",
+  "nameSource": "auto",
+  "sessionId": "b2c3d4e5-0000-4000-8000-000000000000",
+  "resumeSessionId": "b2c3d4e5-0000-4000-8000-000000000000",
+  "daemonShort": "f00d",
+  "cliVersion": "9.1.0",
+  "cwd": "/Users/sky/code/widgets",
+  "providerEnv": {
+    "ANTHROPIC_API_KEY": "SECRET-KEY-made-up"
+  },
+  "backend": "daemon",
+  "createdAt": "2026-06-11T12:00:00.000Z",
+  "updatedAt": "2026-06-11T13:40:00.000Z",
+  "firstTerminalAt": "2026-06-11T12:00:00.000Z",
+  "lastTerminalAt": "2026-06-11T13:40:00.000Z"
+}

@@ -167,7 +167,7 @@ test("cards put who's waiting on you first, the longest first, then work, then i
   const screen = app.screen()
   noText(screen)
   const text = screen.join("\n")
-  assert.match(text, /AGENTS {2}8 sessions · 3 waiting on you · 4 at work/)
+  assert.match(text, /SESSIONS {2}8 sessions · 3 waiting on you · 4 at work/)
   assert.match(text, /in 1\.0M · cached 96% · out 54\.2K/)
   assert.match(text, /Mock-30B-A3B-4bit +ctx 14\.4K · 3× compacted/)
   assert.match(text, /in 67\.8K · cached 95% · out 6\.2K/)

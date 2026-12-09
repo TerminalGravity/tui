@@ -1,0 +1,39 @@
+{
+  "state": "blocked",
+  "detail": "Asked which rounding mode to keep; waiting on your pick",
+  "tempo": "blocked",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": []
+  },
+  "tokens": 412000,
+  "output": null,
+  "children": null,
+  "linkScanOffset": 0,
+  "linkScanPath": "/Users/sky/.claude/projects/-Users-sky-code-billing-api--claude-worktrees-fix-refunds/a1b2c3d4-0000-4000-8000-000000000000.jsonl",
+  "template": "default",
+  "respawnFlags": [],
+  "intent": "SECRET-INTENT (made-up words the person typed)",
+  "name": "Refund rounding",
+  "nameSource": "auto",
+  "sessionId": "a1b2c3d4-0000-4000-8000-000000000000",
+  "resumeSessionId": "a1b2c3d4-0000-4000-8000-000000000000",
+  "daemonShort": "f00d",
+  "cliVersion": "9.1.0",
+  "cwd": "/Users/sky/code/billing-api/.claude/worktrees/fix-refunds",
+  "providerEnv": {
+    "ANTHROPIC_API_KEY": "SECRET-KEY-made-up"
+  },
+  "backend": "daemon",
+  "createdAt": "2026-06-11T13:10:00.000Z",
+  "updatedAt": "2026-06-11T13:52:00.000Z",
+  "firstTerminalAt": "2026-06-11T13:10:00.000Z",
+  "lastTerminalAt": "2026-06-11T13:52:00.000Z",
+  "suggestedReply": "SECRET-REPLY (made-up)",
+  "needsAsk": {
+    "question": "SECRET-ASK"
+  },
+  "worktreeBranch": "fix-refunds",
+  "worktreePath": "/Users/sky/code/billing-api/.claude/worktrees/fix-refunds"
+}

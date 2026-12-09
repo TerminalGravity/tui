@@ -1,0 +1,2 @@
+omlx/Demo-35B-A3B-oQ8e-mtp|120000|2400000|60|90000
+ollama/other|10|1000|1|100

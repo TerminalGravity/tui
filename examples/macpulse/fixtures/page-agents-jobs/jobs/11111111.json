@@ -1,0 +1,34 @@
+{
+  "state": "working",
+  "detail": "Profiling the bundler; 2 of 4 fixes in",
+  "tempo": "active",
+  "inFlight": {
+    "tasks": 1,
+    "queued": 0,
+    "kinds": []
+  },
+  "tokens": 1240000,
+  "output": null,
+  "children": null,
+  "linkScanOffset": 0,
+  "linkScanPath": "/Users/sky/.claude/projects/-Users-sky-code-widgets/11111111-0000-4000-8000-000000000000.jsonl",
+  "template": "default",
+  "respawnFlags": [],
+  "intent": "SECRET-INTENT (made-up words the person typed)",
+  "name": "Speed up the widget build",
+  "nameSource": "auto",
+  "sessionId": "11111111-0000-4000-8000-000000000000",
+  "resumeSessionId": "11111111-0000-4000-8000-000000000000",
+  "daemonShort": "f00d",
+  "cliVersion": "9.1.0",
+  "cwd": "/Users/sky/code/widgets",
+  "providerEnv": {
+    "ANTHROPIC_API_KEY": "SECRET-KEY-made-up"
+  },
+  "backend": "daemon",
+  "createdAt": "2026-06-11T11:00:00.000Z",
+  "updatedAt": "2026-06-11T13:59:48.000Z",
+  "firstTerminalAt": "2026-06-11T11:00:00.000Z",
+  "lastTerminalAt": "2026-06-11T12:00:00.000Z",
+  "worktreeBranch": "perf/bundler"
+}

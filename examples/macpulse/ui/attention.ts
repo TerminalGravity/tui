@@ -12,6 +12,7 @@ import { AMBER, FAINT, RED } from "../core/theme.ts"
 import { containers } from "../sources/docker.ts"
 import { models } from "../sources/models/model.ts"
 import { trouble } from "../sources/trouble.ts"
+import { jobGroups, jobOfSession } from "../sources/tracing/bgjobs.ts"
 import { claudeOf, claudeState } from "../sources/tracing/claude.ts"
 import { agentSessions } from "../sources/tracing/sessions.ts"
 
@@ -78,10 +79,27 @@ function attention(at = now()) {
       red: false,
     })
   }
+  // A background agent that asked for input says so itself; its session isn't counted again below.
+  const blocked = jobGroups(at).needs
+  const longest = blocked[0]
+  if (longest) {
+    const name = longest.name.length > 28 ? `${longest.name.slice(0, 27)}…` : longest.name
+    const wait = since((at - (longest.endedAt || longest.updatedAt)) / 1000)
+    amber.push({
+      text:
+        blocked.length === 1
+          ? `Claude agent ${name || longest.id} needs input ${wait}`
+          : `${blocked.length} Claude agents need input (${name || longest.id} ${wait})`,
+      red: false,
+    })
+  }
   // The session left waiting most recently is the one its person most likely means to come back to.
   const waiting: { project: string; ms: number }[] = []
   for (const group of agentSessions.get("claude")?.groups ?? []) {
     for (const session of claudeOf(group.pids ?? [], at)) {
+      if (jobOfSession(session)) {
+        continue
+      }
       const current = claudeState(session, at)
       if (current.state === "waiting" && current.since && at - current.since >= WAITING) {
         waiting.push({ project: group.project, ms: at - current.since })

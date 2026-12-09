@@ -1,0 +1,33 @@
+{
+  "state": "done",
+  "detail": "Checked 5 repos; all green",
+  "tempo": "idle",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": []
+  },
+  "tokens": 6000,
+  "output": null,
+  "children": null,
+  "linkScanOffset": 0,
+  "linkScanPath": "",
+  "template": "default",
+  "respawnFlags": [],
+  "intent": "SECRET-INTENT (made-up words the person typed)",
+  "name": "Nightly check 3",
+  "nameSource": "auto",
+  "sessionId": "d0000002-0000-4000-8000-000000000000",
+  "resumeSessionId": "d0000002-0000-4000-8000-000000000000",
+  "daemonShort": "f00d",
+  "cliVersion": "9.1.0",
+  "cwd": "/Users/sky/notes",
+  "providerEnv": {
+    "ANTHROPIC_API_KEY": "SECRET-KEY-made-up"
+  },
+  "backend": "daemon",
+  "createdAt": "2026-06-11T10:00:00.000Z",
+  "updatedAt": "2026-06-11T10:20:00.000Z",
+  "firstTerminalAt": "2026-06-11T10:00:00.000Z",
+  "lastTerminalAt": "2026-06-11T10:20:00.000Z"
+}

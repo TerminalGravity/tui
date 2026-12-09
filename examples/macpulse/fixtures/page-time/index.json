@@ -54,7 +54,10 @@
     "head -n 1 /Users/demo/.omp/agent/sessions/-code-harness/2026-04-20T09-24-00-000Z_02docs.jsonl": "run/omp-title-docs.txt",
     "stat -f %z /Users/demo/.omp/agent/sessions/-code-harness/2026-04-20T09-24-00-000Z_02docs.jsonl": "run/omp-session-size-docs.txt",
     "tail -n 400 /Users/demo/.omp/agent/sessions/-code-harness/2026-04-20T09-24-00-000Z_02docs.jsonl": "run/omp-session-docs.txt",
-    "grep -c ^{\"type\":\"compaction\" /Users/demo/.omp/agent/sessions/-code-harness/2026-04-20T09-24-00-000Z_02docs.jsonl": "run/omp-compactions-docs.txt"
+    "grep -c ^{\"type\":\"compaction\" /Users/demo/.omp/agent/sessions/-code-harness/2026-04-20T09-24-00-000Z_02docs.jsonl": "run/omp-compactions-docs.txt",
+    "sqlite3 -readonly /Users/demo/.omp/agent/agent.db select model_key,output_tokens,gen_ms,ttft_samples,ttft_ms from model_perf": "run/model-perf.txt",
+    "grep -oE ^\\{\"type\":\"(model_change|thinkin…765a794d /Users/demo/.omp/agent/sessions/-code-harness/2026-04-20T08-58-00-000Z_01demo.jsonl": "run/omp-heads.txt",
+    "grep -oE ^\\{\"type\":\"(model_change|thinkin…765a794d /Users/demo/.omp/agent/sessions/-code-harness/2026-04-20T09-24-00-000Z_02docs.jsonl": "run/omp-heads-docs.txt"
   },
   "http": {
     "GET http://127.0.0.1:8000/v1/models/status": {
@@ -67,6 +70,7 @@
   "files": {
     "/Users/demo/.omlx/settings.json": "files/omlx-settings.json",
     "/Users/demo/.omp/agent/terminal-sessions/ttys004": "files/omp-terminal.txt",
-    "/Users/demo/.omp/agent/terminal-sessions/ttys005": "files/omp-terminal-docs.txt"
+    "/Users/demo/.omp/agent/terminal-sessions/ttys005": "files/omp-terminal-docs.txt",
+    "/Users/demo/.local/share/macpulse/minutes.txt": "files/minutes.txt"
   }
 }

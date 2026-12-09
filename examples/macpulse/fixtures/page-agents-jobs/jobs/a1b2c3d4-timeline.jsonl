@@ -1,0 +1,6 @@
+{"at": "2026-06-11T13:10:00.000Z", "state": "working", "detail": "Reading the refund code", "text": "PRIVATE-TEXT (made-up)"}
+{"at": "2026-06-11T13:30:00.000Z", "state": "working", "detail": "Trying banker's rounding", "text": "PRIVATE-TEXT (made-up)"}
+{"at": "2026-06-11T13:41:00.000Z", "state": "blocked", "detail": "Asked whether to keep half-up", "text": "PRIVATE-TEXT (made-up)"}
+{"at": "2026-06-11T13:45:00.000Z", "state": "working", "detail": "Back to the tests", "text": "PRIVATE-TEXT (made-up)"}
+{"at": "2026-06-11T13:52:00.000Z", "state": "blocked", "detail": "Asked which rounding mode to keep; waiting on your pick", "text": "PRIVATE-TEXT (made-up)"}
+{garbled

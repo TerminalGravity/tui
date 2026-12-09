@@ -19,18 +19,30 @@ import {
   claudeStateText,
   toolName,
 } from "../sources/tracing/claude.ts"
+import { bgJobs, jobOfSession } from "../sources/tracing/bgjobs.ts"
 import { cachedShare, claudeUsage } from "../sources/tracing/claude-usage.ts"
 import { ompNames } from "../sources/tracing/omp.ts"
 import { type Quota, quotaName, quotas, refreshQuotas } from "../sources/tracing/quota.ts"
-import { agentSessions, type SessionGroup } from "../sources/tracing/sessions.ts"
+import { agentSessions } from "../sources/tracing/sessions.ts"
 import { type AgentWork, turnRate, works } from "../sources/tracing/turns.ts"
+import {
+  buildJobs,
+  drawJobDetail,
+  drawJobs,
+  jobAt,
+  jobsHeight,
+  jobsView,
+  moveJob,
+  selectedJob,
+} from "./agent-jobs.ts"
 import type { Page } from "./page.ts"
 import { panel } from "./widgets.ts"
 
-// The agents page, on 5: every coding agent's session as a card, the one waiting on you first,
-// with what it's doing, the model it asks and the tokens it has used so far, and along the top
-// how much of each cloud provider's rate limits is gone. The cards are worked out at most once a
-// second from what the samplers already hold; a frame only draws them.
+// The agents page, on 5: Claude Code's background agents listed as Claude groups them, and every
+// other coding agent's session as a card, the one waiting on you first, with what it's doing, the
+// model it asks and the tokens it has used so far; along the top, how much of each cloud
+// provider's rate limits is gone. Both are worked out at most once a second from what the
+// samplers already hold; a frame only draws them.
 
 /** One agent session as its card shows it. */
 interface Card {
@@ -62,6 +74,8 @@ const RANK: Record<string, number> = { waiting: 0, working: 1, thinking: 2, idle
 const AGENT_COLORS: Record<string, Color> = { claude: VIOLET, omp: BLUE, codex: GREEN }
 const CARD_ROWS = 7
 const DETAIL_ROWS = 18
+// From this wide, the background agents' list and the cards sit side by side.
+const BESIDE = 180
 const GAP = 2
 const RING = 24
 // Past this share of a core, a Codex session is taken as working: Codex leaves no trail to read.
@@ -85,6 +99,11 @@ const agentsView = {
   visibleRows: 1,
   rects: [] as { id: string; rect: Rect }[],
   detail: NO_RECT,
+  /** Where the selection is: the background agents' list, or the cards. */
+  area: "jobs",
+  /** Whether the list sits beside the cards, or above them. */
+  beside: false,
+  cardsRect: NO_RECT,
 }
 
 // The last few samples of each session's work, for its sparkline, and what was counted last.
@@ -139,7 +158,8 @@ function blankCard(id: string, agent: string) {
 function claudeCards(projects: Map<number, string>, at: number, sample: boolean) {
   const cards: Card[] = []
   for (const session of claudeSessions.values()) {
-    if (session.how === "spare") {
+    // A background agent's session is listed with its job.
+    if (session.how === "spare" || jobOfSession(session)) {
       continue
     }
     const card = blankCard(`claude:${session.pid}`, "claude")
@@ -223,7 +243,17 @@ function contextOf(work: AgentWork) {
 
 function ompCards(projects: Map<number, string>, at: number) {
   const cards: Card[] = []
-  for (const [pid, name] of ompNames) {
+  // Two processes can be traced to one session file: it gets one card.
+  const seen = new Set<string>()
+  const pids = [...ompNames.keys()].toSorted(
+    (a, b) => Number(projects.has(b)) - Number(projects.has(a)) || a - b,
+  )
+  for (const pid of pids) {
+    const name = ompNames.get(pid)
+    if (!name || (name.path && seen.has(name.path))) {
+      continue
+    }
+    seen.add(name.path)
     const card = blankCard(`omp:${pid}`, "omp")
     card.project = projects.get(pid) ?? ""
     card.title = name.title
@@ -314,14 +344,25 @@ function refresh(at = now()) {
       counted.delete(id)
     }
   }
+  buildJobs(agentsView.filter, at)
   agentsView.cards = cards
   agentsView.shown = filtered(cards, agentsView.filter)
   agentsView.builtAt = at
   agentsView.dirty = false
   if (!agentsView.shown.some((card) => card.id === agentsView.selected)) {
     agentsView.selected = agentsView.shown[0]?.id ?? ""
-    agentsView.open &&= Boolean(agentsView.selected)
   }
+  placeSelection()
+}
+
+/** Keeps the selection where there is something to select. */
+function placeSelection() {
+  if (agentsView.area === "jobs" && !jobsView.order.length && agentsView.shown.length) {
+    agentsView.area = "cards"
+  } else if (agentsView.area === "cards" && !agentsView.shown.length && jobsView.order.length) {
+    agentsView.area = "jobs"
+  }
+  agentsView.open &&= agentsView.area === "jobs" ? Boolean(selectedJob()) : Boolean(selectedCard())
 }
 
 function stateColor(state: string) {
@@ -424,7 +465,7 @@ function counts(cards: Card[]) {
 function drawSummary(frame: Frame, rect: Rect) {
   const all = agentsView.cards
   const { waiting, working } = counts(all)
-  let x = text(frame, rect.x, rect.y, "AGENTS", { fg: FAINT, bold: true }, rect) + 2
+  let x = text(frame, rect.x, rect.y, "SESSIONS", { fg: FAINT, bold: true }, rect) + 2
   x = text(
     frame,
     x,
@@ -573,10 +614,15 @@ function drawEmpty(frame: Frame, rect: Rect) {
             ["No session is at work right now.", MUTED],
             ["f shows every session again.", FAINT],
           ]
-        : [
-            ["No agent sessions right now.", MUTED],
-            ["Claude Code, Codex and omp sessions appear here as they start.", FAINT],
-          ]
+        : bgJobs.size
+          ? [
+              ["No other agent sessions right now.", MUTED],
+              ["Claude Code, Codex and omp sessions in a terminal appear here.", FAINT],
+            ]
+          : [
+              ["No agent sessions right now.", MUTED],
+              ["Claude Code, Codex and omp sessions appear here as they start.", FAINT],
+            ]
   const y = rect.y + Math.max(0, Math.floor(rect.rows / 2) - 1)
   for (const [index, [line, color]] of lines.entries()) {
     const shown = truncate(line, rect.columns)
@@ -748,7 +794,7 @@ function ompHistory(frame: Frame, rect: Rect, y: number, card: Card) {
   return y
 }
 
-function codexGroup(card: Card): SessionGroup | undefined {
+function codexGroup(card: Card) {
   return agentSessions.get("codex")?.groups.find((group) => group.project === card.project)
 }
 
@@ -866,6 +912,23 @@ function selectedCard() {
   return agentsView.shown.find((card) => card.id === agentsView.selected)
 }
 
+/** The interactive sessions: their counts and the filter, then the cards. */
+function drawSessions(frame: Frame, rect: Rect) {
+  agentsView.cardsRect = rect
+  if (rect.rows < 1) {
+    agentsView.rects = []
+    return
+  }
+  drawSummary(frame, { ...rect, rows: 1 })
+  const gap = rect.rows >= 20 ? 2 : 1
+  const grid = { ...rect, y: rect.y + gap, rows: Math.max(0, rect.rows - gap) }
+  if (grid.rows < 2) {
+    agentsView.rects = []
+    return
+  }
+  drawGrid(frame, grid)
+}
+
 function drawAgents(frame: Frame, body: Rect) {
   const at = now()
   refresh(at)
@@ -876,22 +939,54 @@ function drawAgents(frame: Frame, body: Rect) {
   if (used) {
     y += used + (area.rows >= 30 ? 1 : 0)
   }
-  if (y < area.y + area.rows) {
-    drawSummary(frame, { ...area, y, rows: 1 })
-    y += area.rows >= 20 ? 2 : 1
-  }
-  const grid = { ...area, y, rows: Math.max(0, area.y + area.rows - y) }
-  if (grid.rows < 2) {
+  const content = { ...area, y, rows: Math.max(0, area.y + area.rows - y) }
+  if (content.rows < 2) {
     return
   }
-  const card = agentsView.open ? selectedCard() : undefined
-  if (card) {
+  if (agentsView.open) {
+    const rect = { ...content, rows: Math.min(content.rows, DETAIL_ROWS + 4) }
+    const job = agentsView.area === "jobs" ? selectedJob() : undefined
+    const card = agentsView.area === "cards" ? selectedCard() : undefined
     agentsView.rects = []
-    drawDetail(frame, { ...grid, rows: Math.min(grid.rows, DETAIL_ROWS) }, card, at)
+    jobsView.rows.clear()
+    if (job) {
+      agentsView.detail = rect
+      drawJobDetail(frame, rect, job, at)
+      return
+    }
+    if (card) {
+      drawDetail(frame, { ...rect, rows: Math.min(rect.rows, DETAIL_ROWS) }, card, at)
+      return
+    }
+    agentsView.open = false
+  }
+  if (!bgJobs.size) {
+    jobsView.rect = NO_RECT
+    jobsView.rows.clear()
+    agentsView.beside = false
+    drawSessions(frame, content)
     return
   }
-  agentsView.open = false
-  drawGrid(frame, grid)
+  const jobsFocused = agentsView.area === "jobs"
+  agentsView.beside = content.columns >= BESIDE
+  if (agentsView.beside) {
+    const width = Math.min(140, Math.floor(content.columns * 0.56))
+    drawJobs(frame, { ...content, columns: width }, jobsFocused, at)
+    drawSessions(frame, {
+      ...content,
+      x: content.x + width + 3,
+      columns: content.columns - width - 3,
+    })
+    return
+  }
+  // Above the cards, the list takes what it needs up to half the room, and always some.
+  const rows = Math.min(jobsHeight(), Math.max(6, Math.floor(content.rows / 2)), content.rows)
+  drawJobs(frame, { ...content, rows }, jobsFocused, at)
+  drawSessions(frame, {
+    ...content,
+    y: content.y + rows + 1,
+    rows: Math.max(0, content.rows - rows - 1),
+  })
 }
 
 function move(step: number) {
@@ -909,42 +1004,38 @@ function move(step: number) {
   return true
 }
 
-function agentsKeys(key: Key) {
-  if (matchesShortcut(key, "escape")) {
-    if (agentsView.open) {
-      agentsView.open = false
-      return true
-    }
+/** Moves the selection into the background agents' list; false when it's empty. */
+function toJobs() {
+  if (!jobsView.order.length) {
     return false
   }
-  if (matchesShortcut(key, "enter")) {
-    agentsView.open = !agentsView.open && Boolean(selectedCard())
-    return true
-  }
-  if (matchesShortcut(key, "f")) {
-    const at = FILTERS.indexOf(agentsView.filter)
-    agentsView.filter = FILTERS[(at + 1) % FILTERS.length] ?? "all"
-    agentsView.shown = filtered(agentsView.cards, agentsView.filter)
-    agentsView.scroll = 0
-    agentsView.follow = true
-    agentsView.open = false
-    if (!agentsView.shown.some((card) => card.id === agentsView.selected)) {
-      agentsView.selected = agentsView.shown[0]?.id ?? ""
-    }
-    return true
-  }
-  if (agentsView.open) {
+  agentsView.area = "jobs"
+  jobsView.follow = true
+  return true
+}
+
+/** Moves the selection into the cards; false when there are none. */
+function toCards() {
+  if (!agentsView.shown.length) {
     return false
   }
+  agentsView.area = "cards"
+  agentsView.follow = true
+  return true
+}
+
+/** Moves through the cards; at their edge toward the list, into the list. */
+function cardKeys(key: Key) {
   const columns = agentsView.columns
+  const index = agentsView.shown.findIndex((card) => card.id === agentsView.selected)
   if (matchesShortcut(key, "left") || matchesShortcut(key, "h")) {
-    return move(-1)
+    return agentsView.beside && index % columns === 0 ? toJobs() : move(-1)
   }
   if (matchesShortcut(key, "right") || matchesShortcut(key, "l")) {
     return move(1)
   }
   if (matchesShortcut(key, "up") || matchesShortcut(key, "k")) {
-    return move(-columns)
+    return !agentsView.beside && index < columns ? toJobs() : move(-columns)
   }
   if (matchesShortcut(key, "down") || matchesShortcut(key, "j")) {
     return move(columns)
@@ -958,6 +1049,67 @@ function agentsKeys(key: Key) {
   return false
 }
 
+/** Moves through the list; past its end toward the cards, into the cards. */
+function jobKeys(key: Key) {
+  if (matchesShortcut(key, "up") || matchesShortcut(key, "k")) {
+    return moveJob(-1) || true
+  }
+  if (matchesShortcut(key, "down") || matchesShortcut(key, "j")) {
+    return moveJob(1) || (!agentsView.beside && toCards()) || true
+  }
+  if (matchesShortcut(key, "right") || matchesShortcut(key, "l")) {
+    return agentsView.beside ? toCards() : false
+  }
+  if (matchesShortcut(key, "home")) {
+    return moveJob(-jobsView.order.length) || true
+  }
+  if (matchesShortcut(key, "end")) {
+    return moveJob(jobsView.order.length) || true
+  }
+  return false
+}
+
+function agentsKeys(key: Key) {
+  if (matchesShortcut(key, "escape")) {
+    if (agentsView.open) {
+      agentsView.open = false
+      return true
+    }
+    return false
+  }
+  if (matchesShortcut(key, "enter")) {
+    const there = agentsView.area === "jobs" ? Boolean(selectedJob()) : Boolean(selectedCard())
+    agentsView.open = !agentsView.open && there
+    return true
+  }
+  if (matchesShortcut(key, "f")) {
+    const at = FILTERS.indexOf(agentsView.filter)
+    agentsView.filter = FILTERS[(at + 1) % FILTERS.length] ?? "all"
+    agentsView.shown = filtered(agentsView.cards, agentsView.filter)
+    buildJobs(agentsView.filter)
+    agentsView.scroll = 0
+    jobsView.scroll = 0
+    agentsView.follow = true
+    jobsView.follow = true
+    agentsView.open = false
+    if (!agentsView.shown.some((card) => card.id === agentsView.selected)) {
+      agentsView.selected = agentsView.shown[0]?.id ?? ""
+    }
+    placeSelection()
+    return true
+  }
+  if (matchesShortcut(key, "d")) {
+    jobsView.showAll = !jobsView.showAll
+    buildJobs(agentsView.filter)
+    jobsView.follow = true
+    return true
+  }
+  if (agentsView.open) {
+    return false
+  }
+  return agentsView.area === "jobs" ? jobKeys(key) : cardKeys(key)
+}
+
 function agentsPoint(x: number, y: number, action: string) {
   if (agentsView.open) {
     if (action === "press" && !inside(agentsView.detail, x, y)) {
@@ -967,19 +1119,33 @@ function agentsPoint(x: number, y: number, action: string) {
     return false
   }
   if (action === "scroll-up" || action === "scroll-down") {
-    agentsView.scroll = Math.max(0, agentsView.scroll + (action === "scroll-up" ? -1 : 1))
+    const step = action === "scroll-up" ? -1 : 1
+    if (inside(jobsView.rect, x, y)) {
+      jobsView.scroll = Math.max(0, jobsView.scroll + step)
+    } else {
+      agentsView.scroll = Math.max(0, agentsView.scroll + step)
+    }
     return true
   }
   if (action !== "press") {
     return false
   }
+  const job = jobAt(x, y)
+  if (job) {
+    const again = agentsView.area === "jobs" && job === jobsView.selected
+    agentsView.area = "jobs"
+    jobsView.selected = job
+    agentsView.open = again
+    return true
+  }
   const hit = agentsView.rects.find((one) => inside(one.rect, x, y))
   if (!hit) {
     return false
   }
-  if (hit.id === agentsView.selected) {
+  if (agentsView.area === "cards" && hit.id === agentsView.selected) {
     agentsView.open = true
   } else {
+    agentsView.area = "cards"
     agentsView.selected = hit.id
   }
   return true
@@ -1002,12 +1168,16 @@ const agentsPage: Page = {
           ["⏎", "details"],
           ["f", `show ${agentsView.filter}`],
         ]
+    if (bgJobs.size && !agentsView.open) {
+      keys.push(["d", jobsView.showAll ? "latest done" : "all done"])
+    }
     return keys
   },
   help: [
     ["←↑↓→", "move between sessions"],
     ["⏎", "open or close a session's details"],
     ["f", "show all, waiting on you, or working"],
+    ["d", "show every done background agent, or the latest"],
     ["esc", "close the details"],
   ],
 }

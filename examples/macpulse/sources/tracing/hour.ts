@@ -1,11 +1,14 @@
 import { compactDuration, short } from "../../core/format.ts"
 import { claudeSessions, claudeState, toolName } from "./claude.ts"
+import { readTranscripts, transcripts } from "./transcript.ts"
+import { now } from "../../core/clock.ts"
+import { sampleMinute } from "../system/minutes.ts"
 import { type AgentWork, beginOf, works } from "./turns.ts"
 
 // Where an agent session's time went over a window: each moment as one kind of activity, from
 // what omp wrote of its replies, tools, compactions and the person's messages; and for Claude
-// Code, whose transcript is read only at its end, from its state sampled while macpulse runs.
-// Times only, never anything said.
+// Code, from the heads of its transcript's records (transcript.ts), or until that has been read,
+// from its state sampled while macpulse runs. Times only, never anything said.
 
 /** The kinds of time, by number: the agent idle, the model reading or writing, a tool, waiting on the person, re-reading after a compaction. */
 const IDLE = 0
@@ -57,6 +60,10 @@ interface Lane {
   started: number
   /** When the wait on the person that runs to `to` began, maybe before the window; 0 when not waiting. */
   waitingSince: number
+  /** A Claude Code session's process; 0 for omp. */
+  pid: number
+  /** omp's session file; "" for Claude Code. */
+  path: string
 }
 
 /** A Claude Code session's states, sampled while macpulse runs. */
@@ -71,7 +78,7 @@ interface Sampled {
 const sampled = new Map<number, Sampled>()
 
 /** How far back anything is kept or drawn: the widest window. */
-const KEEP_MS = 4 * 3600_000
+const KEEP_MS = 24 * 3600_000
 const MAX_SPANS = 4000
 
 function span(from: number, to: number, kind: number, label: string) {
@@ -127,7 +134,23 @@ function ompRaw(work: AgentWork, at: number) {
     }
   })
   for (const tool of work.tools) {
-    raw.push(span(tool.start, tool.end || at, TOOL, tool.name))
+    // omp's ask tool puts a question to the person: its time is a wait on them.
+    const kind = tool.name === "ask" ? WAITING : TOOL
+    raw.push(span(tool.start, tool.end || at, kind, tool.name))
+  }
+  // A reply being written now isn't in the file yet: after the last tool's result or the
+  // person's message, past the last reply, the model is at work.
+  const lastEnd = work.turns[work.turns.length - 1]?.end ?? 0
+  let asked = 0
+  for (const tool of work.tools) {
+    asked = Math.max(asked, tool.end)
+  }
+  for (const ask of work.asks) {
+    asked = Math.max(asked, ask)
+  }
+  const running = work.tools.some((tool) => !tool.end && at - tool.start < 30 * 60_000)
+  if (asked > lastEnd && at - asked < 15 * 60_000 && !running) {
+    raw.push(span(asked, at, WRITING, "a reply in progress"))
   }
   return { raw, rereads }
 }
@@ -201,6 +224,8 @@ function blankLane(id: string, agent: string, name: string, from: number, to: nu
     written: 0,
     started: from,
     waitingSince: 0,
+    pid: 0,
+    path: "",
   }
   return lane
 }
@@ -229,6 +254,7 @@ function ompLane(work: AgentWork, from: number, to: number) {
   }
   const lane = blankLane(`omp ${work.path}`, "omp", work.name, start, to)
   lane.model = work.model
+  lane.path = work.path
   lane.started = begun
   lane.waitingSince = raw.find((one) => one.kind === WAITING && one.to >= to)?.from ?? 0
   lane.raw = raw
@@ -272,7 +298,7 @@ function claudeKind(pid: number, at: number) {
  * Notes what each Claude Code session is doing at `at`, run out of the last sample's state; a
  * session seen for the first time begins at the moment its state began.
  */
-function sampleClaudeHistory(at: number) {
+function sampleClaudeHistory(at = now()) {
   for (const [pid, one] of sampled) {
     if (!claudeSessions.has(pid) && at - one.seen > KEEP_MS) {
       sampled.delete(pid)
@@ -312,22 +338,50 @@ function sampleClaudeHistory(at: number) {
   }
 }
 
-/** A Claude Code session's lane from its samples; undefined when nothing but idling shows. */
-function claudeLane(one: Sampled, from: number, to: number) {
-  const start = Math.max(from, one.spans[0]?.from ?? to)
-  const raw = one.spans.filter((item) => item.kind !== IDLE && item.to > start && item.from < to)
+/**
+ * A Claude Code session's lane from its stretches, read from its transcript or sampled; undefined
+ * when nothing but idling shows.
+ */
+function claudeLane(
+  pid: number,
+  name: string,
+  spans: Span[],
+  asks: number[],
+  from: number,
+  to: number,
+) {
+  const start = Math.max(from, spans[0]?.from ?? to)
+  // What's still going on is read as running on; it's cut at now.
+  const raw = spans
+    .filter((item) => item.kind !== IDLE && item.to > start && item.from < to)
+    .map((item) => (item.to > to ? span(item.from, to, item.kind, item.label) : item))
   if (start >= to || !raw.length) {
     return undefined
   }
-  const lane = blankLane(`claude ${one.pid}`, "claude", one.name, start, to)
-  lane.started = one.spans[0]?.from ?? start
-  const last = one.spans[one.spans.length - 1]
+  const lane = blankLane(`claude ${pid}`, "claude", name, start, to)
+  lane.pid = pid
+  lane.asks = asks.filter((ask) => ask >= start && ask <= to)
+  lane.started = spans[0]?.from ?? start
+  const last = spans[spans.length - 1]
   lane.waitingSince = last && last.kind === WAITING && last.to >= to - 2000 ? last.from : 0
   lane.raw = raw
   lane.spans = flatten(raw, start, to)
   lane.totals = totalsOf(lane.spans)
   lane.tools = raw.filter((item) => item.kind === TOOL)
   return lane
+}
+
+/**
+ * What the time page needs sampled while it isn't open: the GPU's minute, each Claude Code
+ * session's state, and the transcripts of those written to in the last hour.
+ */
+function sampleHour() {
+  const at = now()
+  sampleMinute()
+  if (claudeSessions.size || sampled.size) {
+    sampleClaudeHistory(at)
+    readTranscripts(at, at - 3600_000)
+  }
 }
 
 /** Every session that did something in the window from `from` to `to`, the oldest first. */
@@ -345,7 +399,25 @@ function lanesOf(from: number, to: number) {
     }
   }
   for (const one of sampled.values()) {
-    const lane = claudeLane(one, from, to)
+    const session = claudeSessions.get(one.pid)
+    // Two processes can be traced to one transcript; its lane is drawn once.
+    if (session?.path && seen.has(session.path)) {
+      continue
+    }
+    if (session?.path) {
+      seen.add(session.path)
+    }
+    const read = session ? transcripts.get(session.path) : undefined
+    const title = read?.job || session?.title || ""
+    const name = title ? `claude · ${title}` : one.name
+    // The transcript, once read, knows the whole window; the samples only since macpulse began.
+    const lane =
+      read && read.size >= 0
+        ? claudeLane(one.pid, name, read.spans, read.asks, from, to)
+        : claudeLane(one.pid, name, one.spans, [], from, to)
+    if (lane && read) {
+      lane.stops = read.stops.filter((stop) => stop >= lane.from && stop <= to)
+    }
     if (lane) {
       lanes.push(lane)
     }
@@ -513,6 +585,7 @@ export {
   READING,
   REREADING,
   sampleClaudeHistory,
+  sampleHour,
   sampled,
   sentenceOf,
   type Span,

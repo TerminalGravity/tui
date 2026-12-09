@@ -1,0 +1,33 @@
+{
+  "state": "stopped",
+  "detail": "stopped",
+  "tempo": "idle",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": []
+  },
+  "tokens": 3000,
+  "output": null,
+  "children": null,
+  "linkScanOffset": 0,
+  "linkScanPath": "",
+  "template": "default",
+  "respawnFlags": [],
+  "intent": "SECRET-INTENT (made-up words the person typed)",
+  "name": "Old migration",
+  "nameSource": "auto",
+  "sessionId": "e0000002-0000-4000-8000-000000000000",
+  "resumeSessionId": "e0000002-0000-4000-8000-000000000000",
+  "daemonShort": "f00d",
+  "cliVersion": "9.1.0",
+  "cwd": "/Users/sky/code/billing-api",
+  "providerEnv": {
+    "ANTHROPIC_API_KEY": "SECRET-KEY-made-up"
+  },
+  "backend": "daemon",
+  "createdAt": "2026-06-09T09:00:00.000Z",
+  "updatedAt": "2026-06-09T09:30:00.000Z",
+  "firstTerminalAt": "2026-06-09T09:00:00.000Z",
+  "lastTerminalAt": "2026-06-09T09:30:00.000Z"
+}

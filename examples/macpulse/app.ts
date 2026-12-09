@@ -18,7 +18,9 @@ import { sampleMemory } from "./sources/system/memory.ts"
 import { sampleNetwork } from "./sources/system/network.ts"
 import { samplePower } from "./sources/system/power.ts"
 import { watchSensors } from "./sources/system/sensors.ts"
+import { sampleJobs } from "./sources/tracing/bgjobs.ts"
 import { containersRead, sampleClients } from "./sources/tracing/clients.ts"
+import { sampleHour } from "./sources/tracing/hour.ts"
 import { sampleFocus } from "./sources/focus.ts"
 import { checkTrouble } from "./sources/trouble.ts"
 import { facts } from "./ui/facts.ts"
@@ -61,8 +63,10 @@ function start() {
   watchFootprints()
   watchSensors()
   every(15000, sampleDisk)
+  every(3000, () => sampleJobs())
   every(1000, sampleModels)
   every(10000, saveSpeeds)
+  every(5000, sampleHour)
   process.on("exit", saveSpeeds)
   if (SHOW_CLOUD) {
     every(2000, sampleCloud)

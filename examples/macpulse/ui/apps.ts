@@ -20,6 +20,7 @@ import { statusOf } from "../sources/models/status.ts"
 import { daemonPurpose } from "../sources/daemons.ts"
 import { focus } from "../sources/focus.ts"
 import { quiet, quitWorthy } from "../sources/processes.ts"
+import { jobOfSession } from "../sources/tracing/bgjobs.ts"
 import { type BrowserGroup, browsers, sessionNames } from "../sources/tracing/browsers.ts"
 import {
   type ClaudeSession,
@@ -164,6 +165,11 @@ function projectNote(app: AppUsage, agent: SessionGroup) {
   const top = claudeOf(agent.pids ?? [])[0]
   out.note = claudeStateText(top)
   out.color = stateColor(claudeState(top).state)
+  // A background agent's session says which job it is.
+  const job = jobOfSession(top)
+  if (job?.name) {
+    out.note = `${out.note} · ${job.name}`
+  }
   return out
 }
 
@@ -906,6 +912,11 @@ function claudeFields(
 ) {
   const current = claudeState(session)
   field("state", claudeStateText(session), stateColor(current.state))
+  const job = jobOfSession(session)
+  if (job) {
+    field("job", job.name || job.id)
+    field("status", job.detail, MUTED)
+  }
   field("title", session.title)
   if (current.tool) {
     field("tool", `${toolName(current.tool)} · ${since(current.since)}`)
