@@ -13,7 +13,19 @@ import {
 
 // oMLX: its server renames itself `omlx-server`, so its arguments name no model. It says what it has
 // loaded at /v1/models/status, on the host and port in its settings, to whoever has its API key.
-const omlx = { pid: 0, uptime: 0, cpu: 0, rss: 0 }
+const omlx = {
+  pid: 0,
+  uptime: 0,
+  cpu: 0,
+  rss: 0,
+  /** The server's own counts: requests running and waiting, and its cache's hit rate, in %. */
+  active: 0,
+  waiting: 0,
+  cache: 0,
+  /** Its average reading and writing speeds, in tokens a second, over every request. */
+  prefill: 0,
+  generation: 0,
+}
 
 const OMLX_SETTINGS = `${mac.home}/.omlx/settings.json`
 
@@ -96,9 +108,18 @@ async function sampleOmlx() {
   }>(await omlxGet(`${endpoint}/v1/models/status`, key))
   // The server's own totals, for all its models: whether a request is running, and its average
   // speed. They only move when a request finishes, so they can't say how fast one is going now.
-  const server = json<{ active_requests?: number; avg_generation_tps?: number }>(
-    await omlxGet(`${endpoint}/api/status`, key),
-  )
+  const server = json<{
+    active_requests?: number
+    waiting_requests?: number
+    cache_efficiency?: number
+    avg_prefill_tps?: number
+    avg_generation_tps?: number
+  }>(await omlxGet(`${endpoint}/api/status`, key))
+  omlx.active = server?.active_requests ?? 0
+  omlx.waiting = server?.waiting_requests ?? 0
+  omlx.cache = server?.cache_efficiency ?? 0
+  omlx.prefill = server?.avg_prefill_tps ?? 0
+  omlx.generation = server?.avg_generation_tps ?? 0
   if (!status?.models) {
     // Up but not answering, or wanting the API key: it's running, just not saying what.
     const model = models.get("omlx:") ?? newModel("omlx:", "MLX", "oMLX", "oMLX server")

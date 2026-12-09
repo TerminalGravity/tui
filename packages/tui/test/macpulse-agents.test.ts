@@ -213,13 +213,13 @@ test("the apps panel lists agent-browser's sessions under it, by agent and proje
   const at = lines.findIndex((line) => line.includes("agent-browser · 5 sessions"))
   assert.ok(at > 0, "the agent-browser row is on screen")
   assert.deepEqual(lines.slice(at, at + 7), [
-    "│  agent-browser · 5 sessions  2.6 GB  ·  64%││",
-    "│    └ Claude Code (bg) · widgets · fix-login · 3  1.5 GB  ·  38%││",
-    "│      smoke-0…2  ││",
-    "│    └ Claude Code · acme/widgets · 1  527 MB  ·  13%││",
-    "│      default  ││",
-    "│    └ Codex · labs/site-audit · 1  527 MB  ·  13%││",
-    "│      audit  ││",
+    "│▌  agent-browser · 5 sessions  2.6 GB  ·  64%││",
+    "│     └ Claude Code (bg) · widgets · fix-login · 3  1.5 GB  ·  38%││",
+    "│       smoke-0…2  ││",
+    "│     └ Claude Code · acme/widgets · 1  527 MB  ·  13%││",
+    "│       default  ││",
+    "│     └ Codex · labs/site-audit · 1  527 MB  ·  13%││",
+    "│       audit  ││",
   ])
 })
 

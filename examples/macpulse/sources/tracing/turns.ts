@@ -191,6 +191,16 @@ function workOf(model: LocalModel) {
   return best
 }
 
+/** Every session working a model, the one with the latest reply first. */
+function worksOf(model: LocalModel) {
+  const name = model.name.toLowerCase()
+  return [...works.values()]
+    .filter((work) => work.model.toLowerCase() === name || model.clients.has(work.name))
+    .toSorted(
+      (a, b) => (b.turns[b.turns.length - 1]?.end ?? 0) - (a.turns[a.turns.length - 1]?.end ?? 0),
+    )
+}
+
 /** A turn's writing speed in tokens a second, 0 when it isn't known. */
 function turnRate(turn: Turn) {
   const writing = (turn.ms - turn.ttft) / 1000
@@ -215,4 +225,5 @@ export {
   turnRate,
   workOf,
   works,
+  worksOf,
 }

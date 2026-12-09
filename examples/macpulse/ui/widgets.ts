@@ -6,13 +6,14 @@ import {
   type Rect,
   text,
 } from "../../../packages/tui/src/index.ts"
-import { FAINT, heat, MUTED, TEXT } from "../core/theme.ts"
+import { FAINT, heat, MUTED, TEAL, TEXT } from "../core/theme.ts"
 
-function panel(frame: Frame, rect: Rect, title: string, color: Color) {
+/** A bordered panel; the focused one has a teal border and ▸ before its title. */
+function panel(frame: Frame, rect: Rect, title: string, color: Color, focused = false) {
   return drawBox(frame.cells, rect, {
-    style: frame.styles.style({ fg: FAINT }),
-    title,
-    titleStyle: frame.styles.style({ fg: color, bold: true }),
+    style: frame.styles.style({ fg: focused ? TEAL : FAINT }),
+    title: focused ? `▸${title}` : title,
+    titleStyle: frame.styles.style({ fg: focused ? TEAL : color, bold: true }),
   })
 }
 

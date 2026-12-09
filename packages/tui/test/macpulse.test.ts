@@ -41,6 +41,16 @@ function screen() {
   return app.screen()
 }
 
+/** The machine view, where the hardware, the aura and its card are at full size. */
+function machineScreen() {
+  const app = createTestApp({ fps: 30, view, keys, columns: 200, rows: 56 })
+  app.press("3")
+  app.advance(100)
+  const lines = app.screen()
+  app.press("1")
+  return lines
+}
+
 test("a model's users are traced through its app server and Docker to each container", () => {
   assert.equal(
     clientsOf(coder()),
@@ -242,11 +252,12 @@ test("the system line takes no row from the apps when the list fills the panel",
   // don't fit.
   for (const rows of [40, 38, 37]) {
     const app = createTestApp({ fps: 30, view, keys, columns: 200, rows })
+    app.press("3")
     app.advance(100)
     const lines = appsPanel(app.screen())
     const more = lines.findIndex((line) => line.includes("│+"))
     assert.ok(more > 0, "the more line is on screen")
-    const kernel = lines.findIndex((line) => line.includes("│  kernel_task "))
+    const kernel = lines.findIndex((line) => line.includes("│   kernel_task "))
     if (rows === 40) {
       assert.equal(kernel, more - 1, "every app is listed")
       assert.ok(lines[more + 1]?.startsWith("│system & wired · ~"))
@@ -270,13 +281,13 @@ test("restarting and recently failed containers show on the Docker VM's row", ()
   )
   const { lines, stderr } = snapshot("docker-restarting")
   assert.equal(stderr, "")
-  assert.ok(lines.some((line) => line.includes("│  Docker VM · 2 restarting, 1 exited ")))
-  const vm = lines.findIndex((line) => line.includes("│  Docker VM "))
-  assert.ok(
-    lines[vm + 1]?.includes("│    └ notes-db · up 3h "),
-    "running containers sit under the VM",
-  )
-  assert.ok(lines[vm + 2]?.includes("│    └ web · up 20m · unhealthy "))
+  assert.ok(lines.some((line) => line.includes("│   Docker VM · 2 restarting, 1 exited ")))
+  // Running containers have a section of their own, above the apps.
+  const section = lines.findIndex((line) => line.includes("│ CONTAINERS "))
+  assert.ok(section > 0)
+  assert.ok(lines[section + 1]?.includes("notes-db · up 3h "), "running containers listed")
+  assert.ok(lines[section + 2]?.includes("web · up 20m · unhealthy "))
+  assert.ok(section < lines.findIndex((line) => line.includes("│   Docker VM ")))
 })
 
 test("a running container's status reads short", () => {
@@ -296,7 +307,7 @@ test("without Docker running, nothing asks Docker anything", () => {
   const { lines, stderr } = snapshot("no-docker", { MACPULSE_FIXTURE_MISSES: "1" })
   assert.ok(!/docker/i.test(stderr), stderr)
   assert.ok(!lines.some((line) => line.includes("Docker")))
-  assert.ok(lines.some((line) => line.includes("│  Tern Notes ")))
+  assert.ok(lines.some((line) => / {2}Tern Notes /.test(line)))
 })
 
 test("a host app isn't indented until its model's row is listed above it", () => {
@@ -306,8 +317,8 @@ test("a host app isn't indented until its model's row is listed above it", () =>
   try {
     const lines = appsPanel(screen())
     assert.ok(!lines.some((line) => line.includes("└")), "no host is indented")
-    assert.ok(lines.some((line) => line.includes("│  Unsloth Studio ")))
-    assert.ok(lines.some((line) => line.includes("│  Ollama ×2 ")))
+    assert.ok(lines.some((line) => line.includes("│   Unsloth Studio ")))
+    assert.ok(lines.some((line) => line.includes("│   Ollama ×2 ")))
   } finally {
     state.procs = sampled
   }
@@ -337,8 +348,11 @@ function probe(body: string, fixture = tracing) {
     start()
     await advance(6500)
     const model = (name) => listModels().find((candidate) => candidate.name === name)
-    const screen = () => {
+    const screen = (press = "") => {
       const app = createTestApp({ fps: 30, view, keys, columns: 200, rows: 56 })
+      for (const key of press.split(" ").filter(Boolean)) {
+        app.press(key)
+      }
       app.advance(100)
       return app.screen()
     }
@@ -486,6 +500,7 @@ function bandRows(column: string[]) {
 
 function sized(columns: number, rows: number) {
   const app = createTestApp({ fps: 30, view, keys, columns, rows })
+  app.press("3")
   app.advance(100)
   return app.screen()
 }
@@ -493,7 +508,11 @@ function sized(columns: number, rows: number) {
 // The snapshots run in a process of their own, since asking the models again above moved their
 // live numbers here.
 function demoCard(columns = 200, rows = 56) {
-  const { lines, stderr } = snapshot("demo", { COLUMNS: String(columns), LINES: String(rows) })
+  const { lines, stderr } = snapshot("demo", {
+    COLUMNS: String(columns),
+    LINES: String(rows),
+    MACPULSE_PRESS: "3",
+  })
   assert.equal(stderr, "")
   return auraColumn(lines).map((row) => row.trimEnd())
 }
@@ -524,7 +543,7 @@ test("with several generating, the card shows the fastest and counts the rest", 
   const rate = second.rate
   second.rate = 12.5
   try {
-    const card = auraColumn(screen()).map((row) => row.trimEnd())
+    const card = auraColumn(machineScreen()).map((row) => row.trimEnd())
     const header = card.findIndex((row) => row.startsWith("▶ NOW GENERATING"))
     assert.ok(card[header]?.endsWith("+1 more"), card[header])
     assert.equal(card[header + 1], "demo-coder-14b")
@@ -534,7 +553,7 @@ test("with several generating, the card shows the fastest and counts the rest", 
 })
 
 test("a busy model whose stats are locked says so instead of a speed", () => {
-  const { lines, stderr } = snapshot("tracing")
+  const { lines, stderr } = snapshot("tracing", { MACPULSE_PRESS: "3" })
   assert.equal(stderr, "")
   const card = auraColumn(lines).map((row) => row.trimEnd())
   const header = card.findIndex((row) => row.startsWith("▶ NOW BUSY"))
@@ -549,7 +568,7 @@ test("a busy model whose stats are locked says so instead of a speed", () => {
 })
 
 test("with nothing generating, the card is calm: what's loaded and the last run", () => {
-  const { lines, stderr } = snapshot("idle")
+  const { lines, stderr } = snapshot("idle", { MACPULSE_PRESS: "3" })
   assert.equal(stderr, "")
   const card = auraColumn(lines).map((row) => row.trimEnd())
   const header = card.findIndex((row) => row.startsWith("◦ NOTHING GENERATING"))
@@ -710,10 +729,10 @@ test("macpulse says which app is in front, in the header and on its row", async 
   assert.equal(pidOf("[ NULL ]"), 0)
   const lines = readFileSync(join(demo, "screen.txt"), "utf8").split("\n")
   assert.ok(lines[1]?.includes("▸ in Tern Notes"))
-  assert.ok(lines.some((line) => line.includes("│▸ Tern Notes ")))
+  assert.ok(lines.some((line) => line.includes("│ ▸ Tern Notes ")))
   const unknown = readFileSync(join(tracing, "screen.txt"), "utf8")
   assert.ok(
-    !unknown.includes("▸ in ") && !unknown.includes("│▸ kernel_task"),
+    !unknown.includes("▸ in ") && !unknown.includes("│ ▸ kernel_task"),
     "no app in front is no mark, not pid 0's",
   )
 })
@@ -756,7 +775,7 @@ test("a model Unsloth Studio runs in its own MLX worker is found, named by Studi
 
 test("an omp session is named by its title, and a server's own app is listed once, last", () => {
   const found = probe(
-    `return { clients: clientsOf(model("Demo-35B-A3B-oQ8e-mtp")), status: model("Demo-35B-A3B-oQ8e-mtp").status, screen: screen() }`,
+    `return { clients: clientsOf(model("Demo-35B-A3B-oQ8e-mtp")), status: model("Demo-35B-A3B-oQ8e-mtp").status, screen: screen(), machine: screen("3") }`,
     studioOmp,
   )
   // omp holds two connections and oMLX's app three: each is one caller, and the app comes last.
@@ -764,12 +783,16 @@ test("an omp session is named by its title, and a server's own app is listed onc
   // oMLX says a request is running; omp's own record of its last reply gives the speed.
   assert.equal(found.status, "busy")
   const lines = found.screen as string[]
-  assert.ok(lines.some((line) => line.includes("Demo-35B-A3B-oQ8e-mtp for omp · Harness")))
   assert.ok(
-    lines.some((line) => line.includes("│for omp · Harness")),
+    lines[1]?.includes("omp · Harness: make the broker reconnect  →  Demo-35B-A3B-oQ8e-mtp"),
+  )
+  // In the machine view, the generating card says the same.
+  const machine = found.machine as string[]
+  assert.ok(
+    machine.some((line) => line.includes("│for omp · Harness")),
     "the generating card",
   )
-  assert.ok(lines.some((line) => line.includes("busy · last reply 83.3 tok/s")))
+  assert.ok(machine.some((line) => line.includes("busy · last reply 83.3 tok/s")))
 })
 
 test("omp's title loses its icon glyph and stays one short line", async () => {
@@ -877,8 +900,11 @@ test("the story band tells who drives a model, how full its context is and how o
   // The replies' timeline: the context climbing and cut at the compaction, and each reply.
   const timeline = lines.findIndex((line) => line.includes("replies · last 10m"))
   assert.ok(timeline > 0)
-  assert.ok(lines.slice(timeline, timeline + 9).some((line) => line.includes("✂")))
-  assert.ok(lines.slice(timeline, timeline + 9).some((line) => line.includes("10m ago")))
+  assert.ok(lines.slice(timeline, timeline + 3).some((line) => line.includes("✂")))
+  assert.ok(lines.slice(timeline, timeline + 16).some((line) => line.includes("10m ago")))
+  // Under it, the replies, newest first, with the compaction where it happened.
+  assert.ok(lines.some((line) => /09:59:28 +20\.0s +2\.0s +1\.5K +83 +55\.5K +done/.test(line)))
+  assert.ok(lines.some((line) => line.includes("✂ compacted 57.5K → 24.0K")))
 })
 
 test("without an agent's replies there is no story band", () => {

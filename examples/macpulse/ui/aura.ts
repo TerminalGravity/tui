@@ -109,4 +109,4 @@ function drawAura(frame: Frame, rect: Rect) {
   }
 }
 
-export { drawAura, stepEvery }
+export { currentFact, drawAura, stepEvery }

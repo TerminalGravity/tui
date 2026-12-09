@@ -148,7 +148,7 @@ function dashboard(snapshot = Boolean(process.env.MACPULSE_SNAPSHOT)) {
       }
     }, 100).unref()
   }
-  runApp({ fps: FPS, view, keys })
+  runApp({ fps: FPS, view, keys, mouse: true })
 }
 
 export { dashboard, fpsOf, sampleOnce, start }

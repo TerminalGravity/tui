@@ -130,15 +130,15 @@ test("the apps panel lists each agent's sessions under it, by project, the rest 
   const at = lines.findIndex((line) => line.includes("claude · 7 sessions"))
   assert.ok(at > 0, "the claude row is on screen")
   assert.deepEqual(lines.slice(at, at + 6), [
-    "│  claude · 7 sessions  3.5 GB  · 147%││",
-    "│    └ code/widgets · 2  1.4 GB  · 106%││",
-    "│    └ code/billing-api  590 MB  ·  33%││",
-    "│    └ billing-api · fix-refunds · bg  422 MB  ·  6%││",
-    "│    └ code/docs-site · bg  352 MB  ·  2%││",
-    "│    └ +2 more · notes, spare  527 MB  ·  ·││",
+    "│▌  claude · 7 sessions  3.5 GB  · 147%││",
+    "│     └ code/widgets · 2  1.4 GB  · 106%││",
+    "│     └ code/billing-api  590 MB  ·  33%││",
+    "│     └ billing-api · fix-refunds · bg  422 MB  ·  6%││",
+    "│     └ code/docs-site · bg  352 MB  ·  2%││",
+    "│     ▸ 2 more · notes, spare  527 MB  ·  ·││",
   ])
   const codex = lines.findIndex((line) => line.includes("codex · 1 session"))
-  assert.equal(lines[codex + 1], "│    └ code/scratch  205 MB  ·  4%││")
+  assert.equal(lines[codex + 1], "│     └ code/scratch  205 MB  ·  4%││")
 })
 
 test("mp status --json lists each agent's sessions by project", () => {

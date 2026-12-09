@@ -1,5 +1,7 @@
 import {
   drawSparkline,
+  type Key,
+  matchesShortcut,
   type Frame,
   type Rect,
   rgb,
@@ -7,17 +9,18 @@ import {
   truncate,
   widthOf,
 } from "../../../packages/tui/src/index.ts"
-import { localTime } from "../core/clock.ts"
+import { localTime, now } from "../core/clock.ts"
 import { bytes, compactDuration, monthDay, pad, short, tokens } from "../core/format.ts"
-import { AMBER, FAINT, GREEN, MUTED, TEAL, TEXT, VIOLET } from "../core/theme.ts"
+import { AMBER, FAINT, GREEN, MUTED, PINK, TEAL, TEXT, VIOLET } from "../core/theme.ts"
+import { ui } from "../core/ui.ts"
 import { installed, models, pick, shortOwner } from "../sources/models/model.ts"
+import { unload, unloadingOf } from "../sources/models/access.ts"
 import { gpuOf, openOf, statusOf } from "../sources/models/status.ts"
 import { slowdowns, speedStats } from "../sources/speed.ts"
 import { activity } from "../sources/tracing/activity.ts"
 import { clientsOf, servers } from "../sources/tracing/clients.ts"
 import { jobLeft, jobSilent, jobsOf, jobStalled } from "../sources/tracing/jobs.ts"
-import { workOf } from "../sources/tracing/turns.ts"
-import { drawTurns } from "./turns.ts"
+import { drawReplies, drawTurns } from "./turns.ts"
 import { label, meterRow, panel } from "./widgets.ts"
 
 /** What's serving outside any app, wrapped over `rows` lines: "serving  :8797 python · webhook · …". */
@@ -79,11 +82,13 @@ function drawActivity(frame: Frame, inner: Rect, y: number, rows: number) {
 
 function drawModels(frame: Frame, rect: Rect) {
   const list = [...models.values()].toSorted((a, b) => a.id.localeCompare(b.id))
+  ui.rects.models = rect
   const inner = panel(
     frame,
     rect,
-    list.length ? `Local models · ${list.length} loaded` : "Local models",
-    GREEN,
+    list.length ? `Models · ${list.length} loaded` : "Models",
+    PINK,
+    ui.focus === "models",
   )
   const bottom = inner.y + inner.rows
   const shelf = [...installed].map(([app, count]) => `${app} ${count}`).join(" · ")
@@ -465,13 +470,18 @@ function drawModels(frame: Frame, rect: Rect) {
   text(frame, inner.x, bottom - 2, session, { fg: MUTED }, inner)
   const room = Math.min(2, bottom - 3 - y)
   drawServers(frame, inner, bottom - 2 - room, room)
-  // An agent's replies, on a timeline, when there's room for them and a few recent runs.
-  const work = workOf(model)
-  // The context chart grows into the room, leaving a few rows for recent runs.
+  // An agent's replies, on a timeline that takes the room, leaving a few rows for recent runs.
   const free = bottom - 3 - room - y
   const turns =
-    work && free >= 9 ? drawTurns(frame, inner, y + 1, Math.min(6, free - 7), model, work) + 1 : 0
-  drawActivity(frame, inner, y + 1 + turns, bottom - 3 - room - y - turns)
+    free >= 7
+      ? drawTurns(frame, inner, y + 1, Math.min(20, Math.max(7, Math.floor(free * 0.45))), model) +
+        1
+      : 0
+  // Under the timeline, the replies themselves, a line each; else the recent runs.
+  const replies = drawReplies(frame, inner, y + 1 + turns, bottom - 3 - room - y - turns, model)
+  if (!replies) {
+    drawActivity(frame, inner, y + 1 + turns, bottom - 3 - room - y - turns)
+  }
   const meta = [
     model.engine === "llama.cpp" && model.build ? `llama.cpp ${model.build}` : "",
     model.endpoint.replace(/^https?:\/\//, ""),
@@ -481,4 +491,51 @@ function drawModels(frame: Frame, rect: Rect) {
   text(frame, inner.x, bottom - 1, meta.filter(Boolean).join(" · "), { fg: FAINT }, inner)
 }
 
-export { drawModels }
+/** The keys the models panel takes when it has the focus: pick a model, unload it, see its replies. */
+function modelsKeys(key: Key) {
+  const ids = [...models.keys()].toSorted((a, b) => a.localeCompare(b))
+  const at = Math.max(0, ids.indexOf(pick.id))
+  if (matchesShortcut(key, "up") || matchesShortcut(key, "k")) {
+    pick.id = ids[Math.max(0, at - 1)] ?? pick.id
+    pick.manual = true
+    return true
+  }
+  if (matchesShortcut(key, "down") || matchesShortcut(key, "j")) {
+    pick.id = ids[Math.min(ids.length - 1, at + 1)] ?? pick.id
+    pick.manual = true
+    return true
+  }
+  if (matchesShortcut(key, "enter")) {
+    ui.focus = "timeline"
+    return true
+  }
+  if (matchesShortcut(key, "u")) {
+    const model = models.get(pick.id)
+    if (!model) {
+      return false
+    }
+    const way = unloadingOf(model)
+    const callers = clientsOf(model)
+    ui.confirm = way.reason
+      ? { title: `Can't unload ${model.name}`, lines: [way.reason], act: "", run: () => {} }
+      : {
+          title: `${way.label} ${model.name}?`,
+          lines: [
+            way.note,
+            model.size || model.rss ? `frees about ${bytes(Math.max(model.size, model.rss))}` : "",
+            callers ? `in use by ${callers}: a reply in progress will fail` : "",
+          ].filter(Boolean),
+          act: way.label,
+          run: () => {
+            void unload(model).then((done) => {
+              ui.notice = done.text
+              ui.noticeAt = now()
+            })
+          },
+        }
+    return true
+  }
+  return false
+}
+
+export { drawModels, modelsKeys }
