@@ -2,6 +2,7 @@ import { drawBox, type Frame, text, truncate } from "../../../packages/tui/src/i
 import { wrapText } from "../core/format.ts"
 import { AMBER, FAINT, MUTED, TEAL, TEXT } from "../core/theme.ts"
 import { ui } from "../core/ui.ts"
+import { pages } from "./page.ts"
 
 // What sits over the dashboard: a question before an action, or the keys, on ?.
 
@@ -9,7 +10,7 @@ const HELP: [string, string][] = [
   ["", "anywhere"],
   ["tab ⇧tab", "move the focus between models and replies"],
   ["click", "focus a panel, pick a row"],
-  ["1 2 3 9", "pages: work, who, the machine, the aura"],
+  ["1 – 9", "pages: work, who, machine, the rest, aura"],
   ["+  -", "zoom the replies in and out"],
   ["s", "sort who by memory, GPU or CPU"],
   ["p", "pause"],
@@ -54,6 +55,7 @@ function dialog(frame: Frame, columns: number, rows: number, title: string) {
 
 /** The help's rows from `from` to `to` in one column of the box, starting at `x`. */
 function drawHelp(
+  list: [string, string][],
   frame: Frame,
   inner: { x: number; y: number; columns: number; rows: number },
   x: number,
@@ -63,7 +65,7 @@ function drawHelp(
 ) {
   let y = inner.y + 1
   for (let at = from; at < to; at++) {
-    const [keys, what] = HELP[at] ?? ["", ""]
+    const [keys, what] = list[at] ?? ["", ""]
     if (y >= inner.y + inner.rows) {
       break
     }
@@ -125,19 +127,27 @@ function drawOverlay(frame: Frame) {
   if (!ui.help) {
     return
   }
-  // One column when the screen is tall enough, else two: the dashboard's keys, then the panels'.
-  const split = HELP.findIndex(([keys, what]) => !keys && what.startsWith("who"))
-  const tall = frame.rect.rows - 2 >= HELP.length + 3
+  // One column when the screen is tall enough, else two: the dashboard's keys, then the panels'
+  // and the pages'.
+  const help: [string, string][] = [...HELP]
+  for (const page of pages) {
+    help.push(["", `${page.name} · ${page.key}`])
+    for (const line of page.help) {
+      help.push(line)
+    }
+  }
+  const split = help.findIndex(([keys, what]) => !keys && what.startsWith("who"))
+  const tall = frame.rect.rows - 2 >= help.length + 3
   if (tall) {
-    const inner = dialog(frame, 64, HELP.length + 3, "macpulse keys")
-    drawHelp(frame, inner, inner.x, inner.columns, 0, HELP.length)
+    const inner = dialog(frame, 64, help.length + 3, "macpulse keys")
+    drawHelp(help, frame, inner, inner.x, inner.columns, 0, help.length)
     return
   }
-  const rows = Math.max(split, HELP.length - split) + 3
+  const rows = Math.max(split, help.length - split) + 3
   const inner = dialog(frame, 118, rows, "macpulse keys")
   const half = Math.floor(inner.columns / 2)
-  drawHelp(frame, inner, inner.x, half, 0, split)
-  drawHelp(frame, inner, inner.x + half, inner.columns - half, split, HELP.length)
+  drawHelp(help, frame, inner, inner.x, half, 0, split)
+  drawHelp(help, frame, inner, inner.x + half, inner.columns - half, split, help.length)
   if (rows > frame.rect.rows - 2) {
     text(
       frame,

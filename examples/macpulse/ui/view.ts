@@ -11,6 +11,8 @@ import { drawFooter } from "./footer.ts"
 import { drawGpu } from "./gpu.ts"
 import { drawHeader } from "./header.ts"
 import { drawLounge } from "./lounge.ts"
+import { pageOf } from "./page.ts"
+import "./pages.ts"
 import { drawMemory } from "./memory.ts"
 import { drawModels } from "./models.ts"
 import { drawNetwork } from "./network.ts"
@@ -113,7 +115,8 @@ function view(frame: Frame) {
   const rows = frame.rect.rows
   // The story of the work being done heads the pages about it: three rows for a story, two
   // for what happened last when there's none.
-  const told = ui.view === "work" || ui.view === "who"
+  const page = pageOf(ui.view)
+  const told = ui.view === "work" || ui.view === "who" || Boolean(page?.now)
   const now = told ? (rows >= 40 && storyOf() ? 3 : rows >= 26 ? 2 : 1) : 0
   // What needs a look, on one line under the story, on every page about work.
   const alert = told ? attentionRows() : 0
@@ -139,7 +142,12 @@ function view(frame: Frame) {
     drawAttention(frame, { ...notice, x: notice.x + 2, columns: notice.columns - 2 })
   }
   if (body) {
-    if (ui.view === "machine") {
+    if (page) {
+      const main = page.vitals ? withVitals(frame, body) : body
+      if (main) {
+        page.draw(frame, main)
+      }
+    } else if (ui.view === "machine") {
       machine(frame, body)
     } else if (ui.view === "aura") {
       drawLounge(frame, body)

@@ -6,6 +6,7 @@ import { models, pick } from "../sources/models/model.ts"
 import { showTrouble, trouble, troubleSignature } from "../sources/trouble.ts"
 import { whoKeys, whoPoint } from "./apps.ts"
 import { fact } from "./facts.ts"
+import { pageOf, pages } from "./page.ts"
 import { modelsKeys } from "./models.ts"
 import { hasReplies, repliesPoint, timelineKeys, timelinePoint, zoomKeys } from "./turns.ts"
 
@@ -53,6 +54,10 @@ function point(key: Key) {
     return ui.confirm !== null || ui.help
   }
   const { x, y, action } = mouse
+  const open = pageOf(ui.view)
+  if (open) {
+    return open.point(x, y, action)
+  }
   const timeline = inside(ui.rects.timeline, x, y)
   if (action === "move") {
     // Only the timeline reads the pointer: redraw when it's over it, or just left it.
@@ -148,9 +153,13 @@ const keys = (key: Key) => {
     moveFocus(-1)
     return true
   }
-  const page = NUMBERS[key.text]
+  const page = NUMBERS[key.text] ?? pages.find((one) => one.key === key.text)?.name
   if (page) {
     openPage(page)
+    return true
+  }
+  const open = pageOf(ui.view)
+  if (open?.keys(key)) {
     return true
   }
   const panels = PAGES[ui.view] ?? []

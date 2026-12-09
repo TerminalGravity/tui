@@ -4,6 +4,7 @@ import { state } from "../core/state.ts"
 import { AMBER, FAINT, MUTED, TEAL, TEXT } from "../core/theme.ts"
 import { ui } from "../core/ui.ts"
 import { showTrouble } from "../sources/trouble.ts"
+import { pageOf, pages } from "./page.ts"
 
 // The keys that do something now: the pages and the dashboard's own on the left, the focused
 // panel's on the right, and what the last action did between them for a while.
@@ -12,6 +13,10 @@ const NOTICE_MS = 8000
 
 /** The focused panel's keys. */
 function panelKeys() {
+  const page = pageOf(ui.view)
+  if (page) {
+    return page.footer()
+  }
   if (ui.view === "machine") {
     const none: [string, string][] = []
     return none
@@ -62,18 +67,25 @@ function drawFooter(frame: Frame, rect: Rect) {
     x = text(frame, x, rect.y, " PAUSED ", { fg: "#000000", bg: AMBER, bold: true }, rect) + 2
   }
   // The pages, the open one raised like a tab.
-  const pages: [string, string][] = [
+  // Every page when there's room, else the open one and a hint.
+  const all: [string, string][] = [
     ["1", "work"],
     ["2", "who"],
     ["3", "machine"],
+    ...pages.map((page): [string, string] => [page.key, page.name]),
     ["9", "aura"],
   ]
-  for (const [key, name] of pages) {
+  const wide = rect.columns >= 150 || all.length <= 4
+  const list = wide ? all : all.filter(([, name]) => name === ui.view)
+  for (const [key, name] of list) {
     const on = name === ui.view
     x = on
       ? text(frame, x, rect.y, ` ${key} ${name} `, { fg: TEXT, bg: "#262626", bold: true }, rect) +
         1
       : text(frame, x + 1, rect.y, `${key} ${name}`, { fg: FAINT }, rect) + 2
+  }
+  if (!wide) {
+    x = text(frame, x + 1, rect.y, `1–9 pages`, { fg: FAINT }, rect) + 2
   }
   x += 2
   const global: [string, string][] = [
