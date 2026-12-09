@@ -7,9 +7,9 @@ import { ui } from "../core/ui.ts"
 
 const HELP: [string, string][] = [
   ["", "anywhere"],
-  ["tab ⇧tab", "move the focus: who, models, replies"],
+  ["tab ⇧tab", "move the focus between models and replies"],
   ["click", "focus a panel, pick a row"],
-  ["1  3", "overview, machine at full size"],
+  ["1 2 3 9", "pages: work, who, the machine, the aura"],
   ["+  -", "zoom the replies in and out"],
   ["s", "sort who by memory, GPU or CPU"],
   ["p", "pause"],
@@ -17,17 +17,19 @@ const HELP: [string, string][] = [
   ["x", "dismiss the warning"],
   ["?", "this help"],
   ["q", "quit"],
-  ["", "who"],
+  ["", "who · 2"],
   ["↑↓ jk", "pick a row; home end pgup pgdn; the wheel"],
   ["⏎  esc", "open or close the row's details: pids, what it calls"],
   ["→  ←", "unfold or fold a group"],
-  ["", "models"],
+  ["", "models · 1"],
   ["↑↓  m", "pick a model; the wheel over it"],
   ["⏎", "its replies"],
   ["u", "unload it, after asking"],
-  ["", "replies"],
-  ["←→", "pick a reply; the pointer works too"],
-  ["esc", "let go of it"],
+  ["", "replies · 1"],
+  ["↑↓ ←→", "pick a reply or compaction; home end; the wheel"],
+  ["click", "pick it on the table, a lane or the chart"],
+  ["⏎  2×click", "its details: timing, tokens, cache, context"],
+  ["esc", "close the details, then let go of it"],
 ]
 
 /** A box in the middle of the screen, `columns` wide and `rows` tall, cleared; its inside. */
@@ -124,7 +126,7 @@ function drawOverlay(frame: Frame) {
     return
   }
   // One column when the screen is tall enough, else two: the dashboard's keys, then the panels'.
-  const split = HELP.findIndex(([keys, what]) => !keys && what === "who")
+  const split = HELP.findIndex(([keys, what]) => !keys && what.startsWith("who"))
   const tall = frame.rect.rows - 2 >= HELP.length + 3
   if (tall) {
     const inner = dialog(frame, 64, HELP.length + 3, "macpulse keys")

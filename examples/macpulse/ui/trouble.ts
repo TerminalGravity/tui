@@ -1,5 +1,5 @@
-import { type Frame, type Rect, rgb, text, truncate } from "../../../packages/tui/src/index.ts"
-import { AMBER, MUTED, RED, TEXT } from "../core/theme.ts"
+import { type Frame, type Rect, text, truncate } from "../../../packages/tui/src/index.ts"
+import { AMBER, hexColor, MUTED, RED, TEXT } from "../core/theme.ts"
 import { models } from "../sources/models/model.ts"
 import { trouble, troubleAdvice } from "../sources/trouble.ts"
 
@@ -16,7 +16,7 @@ function drawTrouble(frame: Frame, rect: Rect) {
     rect.x + 1,
     rect.y,
     "▲",
-    { fg: red ? rgb(1, 0.38 * pulse, 0.4 * pulse) : color, bg, bold: true },
+    { fg: red ? hexColor(1, 0.38 * pulse, 0.4 * pulse) : color, bg, bold: true },
     rect,
   )
   text(

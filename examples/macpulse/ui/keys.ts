@@ -7,26 +7,44 @@ import { showTrouble, trouble, troubleSignature } from "../sources/trouble.ts"
 import { whoKeys, whoPoint } from "./apps.ts"
 import { fact } from "./facts.ts"
 import { modelsKeys } from "./models.ts"
-import { timelineKeys, zoomKeys } from "./turns.ts"
+import { hasReplies, repliesPoint, timelineKeys, timelinePoint, zoomKeys } from "./turns.ts"
 
 // Keys go to a question first, then the help, then the focused panel, then the dashboard. The
-// mouse focuses the panel it clicks, picks rows, scrolls lists and zooms the timeline.
+// number keys open pages; tab moves the focus within one. The mouse focuses the panel it
+// clicks, picks rows, scrolls lists and zooms the timeline.
 
-const FOCUS = ["who", "models", "timeline"]
+/** Each page's panels the focus moves between, in order. */
+const PAGES: Record<string, string[]> = {
+  work: ["models", "timeline"],
+  who: ["who"],
+  machine: [],
+  aura: [],
+}
 
-/** The panels the focus can move to now: the timeline only when it's drawn. */
+/** The page each number key opens. */
+const NUMBERS: Record<string, string> = { "1": "work", "2": "who", "3": "machine", "9": "aura" }
+
+/** The panels the focus can move to on this page: the timeline only with replies to show. */
 function focusable() {
-  return FOCUS.filter(
-    (name) =>
-      (name !== "timeline" || ui.rects.timeline.rows > 0) &&
-      (ui.view === "overview" || name !== "timeline"),
-  )
+  return (PAGES[ui.view] ?? []).filter((name) => name !== "timeline" || hasReplies())
 }
 
 function moveFocus(step: number) {
   const list = focusable()
+  if (!list.length) {
+    return
+  }
   const at = Math.max(0, list.indexOf(ui.focus))
-  ui.focus = list[(at + step + list.length) % list.length] ?? "who"
+  ui.focus = list[(at + step + list.length) % list.length] ?? ui.focus
+}
+
+/** Opens a page, with the focus on its first panel. */
+function openPage(page: string) {
+  ui.view = page
+  const panels = PAGES[page] ?? []
+  if (panels.length && !panels.includes(ui.focus)) {
+    ui.focus = panels[0] ?? ui.focus
+  }
 }
 
 function point(key: Key) {
@@ -42,8 +60,7 @@ function point(key: Key) {
   }
   if (timeline) {
     if (action === "press") {
-      ui.focus = "timeline"
-      return true
+      return timelinePoint(x, y, action)
     }
     if (action === "scroll-up" || action === "scroll-down") {
       ui.timeline.span = Math.max(
@@ -58,6 +75,9 @@ function point(key: Key) {
       ui.focus = "who"
     }
     whoPoint(x, y, action)
+    return true
+  }
+  if (ui.view === "work" && inside(ui.rects.replies, x, y) && repliesPoint(x, y, action)) {
     return true
   }
   if (inside(ui.rects.models, x, y)) {
@@ -128,19 +148,19 @@ const keys = (key: Key) => {
     moveFocus(-1)
     return true
   }
-  if (matchesShortcut(key, "1")) {
-    ui.view = "overview"
+  const page = NUMBERS[key.text]
+  if (page) {
+    openPage(page)
     return true
   }
-  if (matchesShortcut(key, "3")) {
-    ui.view = "machine"
-    if (ui.focus === "timeline") {
-      ui.focus = "models"
-    }
-    return true
-  }
-  const focused =
-    ui.focus === "who" ? whoKeys(key) : ui.focus === "models" ? modelsKeys(key) : timelineKeys(key)
+  const panels = PAGES[ui.view] ?? []
+  const focused = !panels.includes(ui.focus)
+    ? false
+    : ui.focus === "who"
+      ? whoKeys(key)
+      : ui.focus === "models"
+        ? modelsKeys(key)
+        : timelineKeys(key)
   if (focused) {
     return true
   }
@@ -174,4 +194,4 @@ const keys = (key: Key) => {
   return false
 }
 
-export { keys }
+export { keys, openPage }

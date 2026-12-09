@@ -2,13 +2,12 @@ import {
   drawSparkline,
   type Frame,
   type Rect,
-  rgb,
   text,
   truncate,
 } from "../../../packages/tui/src/index.ts"
 import { now } from "../core/clock.ts"
 import { ago, compactDuration, short, shortModel } from "../core/format.ts"
-import { AMBER, BLUE, FAINT, GREEN, MUTED, RED, TEXT } from "../core/theme.ts"
+import { AMBER, BLUE, FAINT, GREEN, hexColor, MUTED, RED, TEXT } from "../core/theme.ts"
 import { cloudFlow, codexLimit, localSavings, sessions } from "../sources/cloud.ts"
 import { meterRow, panel } from "./widgets.ts"
 
@@ -46,7 +45,7 @@ function drawCloud(frame: Frame, rect: Rect) {
       break
     }
     const live = time - session.updated < 30_000
-    const dot = live ? rgb(0.3 * pulse, 0.5 + 0.2 * pulse, 0.7 + 0.3 * pulse) : FAINT
+    const dot = live ? hexColor(0.3 * pulse, 0.5 + 0.2 * pulse, 0.7 + 0.3 * pulse) : FAINT
     text(frame, inner.x, y, live ? "●" : "○", { fg: dot }, inner)
     const doing = live ? session.activity || "thinking" : `idle ${ago(time - session.updated)}`
     const right = ` ${shortModel(session.model).padEnd(9)} ${truncate(doing, 13).padEnd(13)}`

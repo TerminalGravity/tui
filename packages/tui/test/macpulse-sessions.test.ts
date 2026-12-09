@@ -27,10 +27,16 @@ const { view } = await import("../../../examples/macpulse/ui/view.ts")
 start()
 await advance(6500)
 
-function screen() {
+/** The dashboard after `press`, then back on the work page for the next look. */
+function screen(press = "") {
   const app = createTestApp({ fps: 30, view, keys, columns: 200, rows: 56 })
+  for (const key of press.split(" ").filter(Boolean)) {
+    app.press(key)
+  }
   app.advance(100)
-  return app.screen()
+  const lines = app.screen()
+  app.press("1")
+  return lines
 }
 
 function mp(args: string[], env: Record<string, string> = {}) {
@@ -43,10 +49,16 @@ function mp(args: string[], env: Record<string, string> = {}) {
 test("a coding agent's CLI is told by its path and command line", () => {
   assert.equal(agentCli("claude", "claude"), "claude")
   assert.equal(agentCli("claude bg-spare", ""), "claude")
-  assert.equal(agentCli("/Users/a/.local/bin/claude", "/Users/a/.local/bin/claude daemon run"), "claude")
+  assert.equal(
+    agentCli("/Users/a/.local/bin/claude", "/Users/a/.local/bin/claude daemon run"),
+    "claude",
+  )
   assert.equal(agentCli("/Users/a/.local/share/claude/versions/9.1.0", ""), "claude")
   assert.equal(agentCli("codex", "codex"), "codex")
-  assert.equal(agentCli("node", "node /usr/local/lib/node_modules/@openai/codex/bin/codex.js"), "codex")
+  assert.equal(
+    agentCli("node", "node /usr/local/lib/node_modules/@openai/codex/bin/codex.js"),
+    "codex",
+  )
   assert.equal(agentCli("/Applications/Chat.app/Contents/Resources/codex", "codex app-server"), "")
   assert.equal(agentCli("node", "node server.js"), "")
   assert.equal(agentCli("claude-desktop-helper", ""), "")
@@ -56,7 +68,9 @@ test("Claude Code's daemon and background terminals hold sessions without being 
   assert.ok(isAgentHost("/Users/a/.local/bin/claude", "/Users/a/.local/bin/claude daemon run"))
   assert.ok(isAgentHost("claude bg-pty-host", ""))
   assert.ok(isAgentHost("/x/ClaudeCode.app/Contents/MacOS/claude", ""))
-  assert.ok(isAgentHost("/x/ClaudeCode.app/Contents/MacOS/claude", "/x/claude --bg-pty-host /s 1 2"))
+  assert.ok(
+    isAgentHost("/x/ClaudeCode.app/Contents/MacOS/claude", "/x/claude --bg-pty-host /s 1 2"),
+  )
   assert.ok(!isAgentHost("/x/ClaudeCode.app/Contents/MacOS/claude", "/x/claude --resume"))
   assert.ok(!isAgentHost("claude bg-spare", "claude bg-spare --bg-spare /s"))
   assert.ok(!isAgentHost("claude", "claude -p daemon"))
@@ -124,7 +138,7 @@ test("a group's sessions read as a count, with the background ones", () => {
 })
 
 test("the apps panel lists each agent's sessions under it, by project, the rest folded", () => {
-  const lines = screen().map((line) =>
+  const lines = screen("2").map((line) =>
     line.slice(0, line.indexOf("││") + 2).replace(/([^\s│]) {2,}/g, "$1  "),
   )
   const at = lines.findIndex((line) => line.includes("claude · 7 sessions"))
@@ -171,8 +185,8 @@ test("mp free never offers an agent's sessions", () => {
   assert.ok(!/claude|codex/.test(result.stdout), result.stdout)
 })
 
-test("macpulse draws the coding-agents fixture's screen, cell for cell", () => {
-  const result = mp([], { MACPULSE_SNAPSHOT: "1" })
+test("macpulse draws the coding-agents fixture's who page, cell for cell", () => {
+  const result = mp([], { MACPULSE_SNAPSHOT: "1", MACPULSE_PRESS: "2" })
   assert.equal(result.stderr, "")
   assert.equal(result.stdout, readFileSync(join(fixture, "screen.txt"), "utf8"))
 })

@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL("../../../", import.meta.url))
 const demo = join(root, "examples/macpulse/fixtures/demo")
 process.env.MACPULSE_FIXTURE = demo
 
-const { createTestApp } = await import("../src/index.ts")
+const { createTestApp, split } = await import("../src/index.ts")
 const { start } = await import("../../../examples/macpulse/app.ts")
 const { advance } = await import("../../../examples/macpulse/core/scheduler.ts")
 const { request } = await import("../../../examples/macpulse/core/io.ts")
@@ -35,16 +35,12 @@ function coder() {
   return model
 }
 
-function screen() {
+/** The dashboard after `press`, then back on the work page for the next look. */
+function screen(press = "") {
   const app = createTestApp({ fps: 30, view, keys, columns: 200, rows: 56 })
-  app.advance(100)
-  return app.screen()
-}
-
-/** The machine view, where the hardware, the aura and its card are at full size. */
-function machineScreen() {
-  const app = createTestApp({ fps: 30, view, keys, columns: 200, rows: 56 })
-  app.press("3")
+  for (const key of press.split(" ").filter(Boolean)) {
+    app.press(key)
+  }
   app.advance(100)
   const lines = app.screen()
   app.press("1")
@@ -103,7 +99,7 @@ test("Docker's Virtualization.framework VM is named for Docker", () => {
 })
 
 test("the apps panel lists each model's host app right under it", () => {
-  const lines = screen()
+  const lines = screen("2")
   const at = lines.findIndex((line) => line.includes("◆ demo-coder-14b Unsloth"))
   assert.ok(at > 0, "the model's row is on screen")
   assert.ok(lines[at + 1]?.includes("└ Ollama ×2"))
@@ -174,6 +170,8 @@ const { AMBER, BLUE } = await import("../../../examples/macpulse/core/theme.ts")
 const { countTrouble, runningOf, shortStatus } =
   await import("../../../examples/macpulse/sources/docker.ts")
 const { quiet } = await import("../../../examples/macpulse/sources/processes.ts")
+const { showTrouble } = await import("../../../examples/macpulse/sources/trouble.ts")
+const { drawAura } = await import("../../../examples/macpulse/ui/aura.ts")
 const { channelBadge } = await import("../../../examples/macpulse/ui/header.ts")
 
 function snapshot(fixture: string, env: Record<string, string> = {}) {
@@ -228,7 +226,7 @@ test("MACPULSE_FPS sets the frame rate, kept between 5 and 60", () => {
 })
 
 test("the listed apps, the rest and the system line add up to used memory", () => {
-  const lines = appsPanel(screen())
+  const lines = appsPanel(screen("2"))
   // Sorted by memory, what isn't listed is the quiet apps.
   const unlisted = state.procs.filter(quiet)
   const unlistedMemory = unlisted.reduce((sum, app) => sum + app.memory, 0)
@@ -248,22 +246,23 @@ test("the listed apps, the rest and the system line add up to used memory", () =
 })
 
 test("the system line takes no row from the apps when the list fills the panel", () => {
-  // At 40 rows the twelve apps leave one row spare, at 38 they fill the panel, and at 37 they
-  // don't fit.
-  for (const rows of [40, 38, 37]) {
+  // On the who page, at 25 rows the twelve apps leave one row spare, at 24 they fill the panel,
+  // and at 23 they don't fit.
+  for (const rows of [25, 24, 23]) {
     const app = createTestApp({ fps: 30, view, keys, columns: 200, rows })
-    app.press("3")
+    app.press("2")
     app.advance(100)
     const lines = appsPanel(app.screen())
+    app.press("1")
     const more = lines.findIndex((line) => line.includes("│+"))
     assert.ok(more > 0, "the more line is on screen")
     const kernel = lines.findIndex((line) => line.includes("│   kernel_task "))
-    if (rows === 40) {
+    if (rows === 25) {
       assert.equal(kernel, more - 1, "every app is listed")
       assert.ok(lines[more + 1]?.startsWith("│system & wired · ~"))
       continue
     }
-    assert.equal(kernel === more - 1, rows === 38, "the line never pushes an app out")
+    assert.equal(kernel === more - 1, rows === 24, "the line never pushes an app out")
     assert.ok(lines[more + 1]?.startsWith("╰"), "the more line is the last in the panel")
     assert.ok(!lines.some((line) => line.includes("system & wired")))
   }
@@ -279,7 +278,7 @@ test("restarting and recently failed containers show on the Docker VM's row", ()
     ),
     { restarting: 2, exited: 1 },
   )
-  const { lines, stderr } = snapshot("docker-restarting")
+  const { lines, stderr } = snapshot("docker-restarting", { MACPULSE_PRESS: "2" })
   assert.equal(stderr, "")
   assert.ok(lines.some((line) => line.includes("│   Docker VM · 2 restarting, 1 exited ")))
   // Running containers have a section of their own, above the apps.
@@ -304,7 +303,10 @@ test("a running container's status reads short", () => {
 })
 
 test("without Docker running, nothing asks Docker anything", () => {
-  const { lines, stderr } = snapshot("no-docker", { MACPULSE_FIXTURE_MISSES: "1" })
+  const { lines, stderr } = snapshot("no-docker", {
+    MACPULSE_FIXTURE_MISSES: "1",
+    MACPULSE_PRESS: "2",
+  })
   assert.ok(!/docker/i.test(stderr), stderr)
   assert.ok(!lines.some((line) => line.includes("Docker")))
   assert.ok(lines.some((line) => / {2}Tern Notes /.test(line)))
@@ -315,7 +317,7 @@ test("a host app isn't indented until its model's row is listed above it", () =>
   // The first samples: the model is known, but its process is still counted under its app.
   state.procs = sampled.filter((app) => !app.model)
   try {
-    const lines = appsPanel(screen())
+    const lines = appsPanel(screen("2"))
     assert.ok(!lines.some((line) => line.includes("└")), "no host is indented")
     assert.ok(lines.some((line) => line.includes("│   Unsloth Studio ")))
     assert.ok(lines.some((line) => line.includes("│   Ollama ×2 ")))
@@ -343,6 +345,8 @@ function probe(body: string, fixture = tracing) {
     const { statusOf } = await import(${modulePath("examples/macpulse/sources/models/status.ts")})
     const { clientsOf } = await import(${modulePath("examples/macpulse/sources/tracing/clients.ts")})
     const { jobs, jobStalled } = await import(${modulePath("examples/macpulse/sources/tracing/jobs.ts")})
+    const { showTrouble } = await import(${modulePath("examples/macpulse/sources/trouble.ts")})
+    const { drawAura } = await import(${modulePath("examples/macpulse/ui/aura.ts")})
     const { keys } = await import(${modulePath("examples/macpulse/ui/keys.ts")})
     const { view } = await import(${modulePath("examples/macpulse/ui/view.ts")})
     start()
@@ -475,7 +479,8 @@ test("macpulse draws the tracing fixture's screen, cell for cell", () => {
 
 // The aura column: a capped plasma band, then what's generating now, then a fact. The demo is
 // generating, the tracing fixture's model is busy behind its key, and the idle fixture's model
-// finished a run four seconds before the snapshot.
+// finished a run four seconds before the snapshot. The aura page draws a tall one; these are the
+// column the machine view gave it, two tenths of its bottom row, drawn on its own.
 function auraColumn(lines: string[]) {
   const top = lines.findIndex((line) => line.includes("╭ GPU aur"))
   assert.ok(top >= 0, "the aura panel is on screen")
@@ -498,23 +503,38 @@ function bandRows(column: string[]) {
   return column.filter((row) => /^▀+$/.test(row)).length
 }
 
+/** The aura's column in the machine view as it was, under a header and a warning's `banner`. */
+function auraRect(columns: number, rows: number, banner: number) {
+  const body = { x: 0, y: 1 + banner, columns, rows: rows - 2 - banner }
+  const [, , bottom] = split(body, "rows", [-3, 8, -6])
+  const [, , aura] = bottom ? split(bottom, "columns", [-4, -4, -2]) : []
+  assert.ok(aura)
+  return aura
+}
+
 function sized(columns: number, rows: number) {
-  const app = createTestApp({ fps: 30, view, keys, columns, rows })
-  app.press("3")
+  const rect = auraRect(columns, rows, showTrouble() ? 2 : 0)
+  const app = createTestApp({ fps: 30, columns, rows, view: (frame) => drawAura(frame, rect) })
   app.advance(100)
   return app.screen()
 }
 
-// The snapshots run in a process of their own, since asking the models again above moved their
-// live numbers here.
+// The fixtures' cards are drawn in a process of their own, since asking the models again above
+// moved their live numbers here.
+function cardOf(fixture: string, columns = 200, rows = 56) {
+  const rects = [auraRect(columns, rows, 0), auraRect(columns, rows, 2)]
+  const found = probe(
+    `const rect = ${JSON.stringify(rects)}[showTrouble() ? 1 : 0]
+    const app = createTestApp({ fps: 30, columns: ${columns}, rows: ${rows}, view: (frame) => drawAura(frame, rect) })
+    app.advance(100)
+    return { screen: app.screen() }`,
+    join(root, "examples/macpulse/fixtures", fixture),
+  )
+  return auraColumn(found.screen as string[]).map((row) => row.trimEnd())
+}
+
 function demoCard(columns = 200, rows = 56) {
-  const { lines, stderr } = snapshot("demo", {
-    COLUMNS: String(columns),
-    LINES: String(rows),
-    MACPULSE_PRESS: "3",
-  })
-  assert.equal(stderr, "")
-  return auraColumn(lines).map((row) => row.trimEnd())
+  return cardOf("demo", columns, rows)
 }
 
 test("the now generating card names the model, who it works for, its speed and its context", () => {
@@ -537,13 +557,25 @@ test("the now generating card names the model, who it works for, its speed and i
   assert.ok(card.at(-4)?.startsWith("✦ "), "the fact stays at the bottom")
 })
 
+test("the aura page's tall panel keeps the card, without the facts", () => {
+  const { lines, stderr } = snapshot("demo", { MACPULSE_PRESS: "9" })
+  assert.equal(stderr, "")
+  assert.ok(lines.some((line) => line.includes("╭ GPU aura ─")))
+  assert.ok(!lines.some((line) => line.includes("GPU aura · fun facts")))
+  const card = auraColumn(lines).map((row) => row.trimEnd())
+  const header = card.findIndex((row) => row.startsWith("▶ NOW GENERATING"))
+  assert.ok(header > 10, "the plasma takes more than the band's ten rows")
+  assert.equal(card[header + 1], "demo-coder-14b")
+  assert.ok(lines.some((line) => line.includes("Fun facts · f next")))
+})
+
 test("with several generating, the card shows the fastest and counts the rest", () => {
   const second = listModels().find((model) => model.name === "demo-chat:3b")
   assert.ok(second)
   const rate = second.rate
   second.rate = 12.5
   try {
-    const card = auraColumn(machineScreen()).map((row) => row.trimEnd())
+    const card = auraColumn(sized(200, 56)).map((row) => row.trimEnd())
     const header = card.findIndex((row) => row.startsWith("▶ NOW GENERATING"))
     assert.ok(card[header]?.endsWith("+1 more"), card[header])
     assert.equal(card[header + 1], "demo-coder-14b")
@@ -553,9 +585,7 @@ test("with several generating, the card shows the fastest and counts the rest", 
 })
 
 test("a busy model whose stats are locked says so instead of a speed", () => {
-  const { lines, stderr } = snapshot("tracing", { MACPULSE_PRESS: "3" })
-  assert.equal(stderr, "")
-  const card = auraColumn(lines).map((row) => row.trimEnd())
+  const card = cardOf("tracing")
   const header = card.findIndex((row) => row.startsWith("▶ NOW BUSY"))
   assert.ok(header > 0, "the card says busy")
   assert.deepEqual(card.slice(header + 1, header + 3), [
@@ -568,9 +598,7 @@ test("a busy model whose stats are locked says so instead of a speed", () => {
 })
 
 test("with nothing generating, the card is calm: what's loaded and the last run", () => {
-  const { lines, stderr } = snapshot("idle", { MACPULSE_PRESS: "3" })
-  assert.equal(stderr, "")
-  const card = auraColumn(lines).map((row) => row.trimEnd())
+  const card = cardOf("idle")
   const header = card.findIndex((row) => row.startsWith("◦ NOTHING GENERATING"))
   assert.ok(header > 0, "the card says nothing is generating")
   assert.deepEqual(card.slice(header + 1, header + 4), [
@@ -727,10 +755,10 @@ test("macpulse says which app is in front, in the header and on its row", async 
   const { pidOf } = await import("../../../examples/macpulse/sources/focus.ts")
   assert.equal(pidOf('"Notes" ASN:0x0-0x1: (in front)\n    pid = 3300 type="Foreground"'), 3300)
   assert.equal(pidOf("[ NULL ]"), 0)
-  const lines = readFileSync(join(demo, "screen.txt"), "utf8").split("\n")
+  const { lines } = snapshot("demo", { MACPULSE_PRESS: "2" })
   assert.ok(lines[1]?.includes("▸ in Tern Notes"))
   assert.ok(lines.some((line) => line.includes("│ ▸ Tern Notes ")))
-  const unknown = readFileSync(join(tracing, "screen.txt"), "utf8")
+  const unknown = snapshot("tracing", { MACPULSE_PRESS: "2" }).lines.join("\n")
   assert.ok(
     !unknown.includes("▸ in ") && !unknown.includes("│ ▸ kernel_task"),
     "no app in front is no mark, not pid 0's",
@@ -775,7 +803,7 @@ test("a model Unsloth Studio runs in its own MLX worker is found, named by Studi
 
 test("an omp session is named by its title, and a server's own app is listed once, last", () => {
   const found = probe(
-    `return { clients: clientsOf(model("Demo-35B-A3B-oQ8e-mtp")), status: model("Demo-35B-A3B-oQ8e-mtp").status, screen: screen(), machine: screen("3") }`,
+    `return { clients: clientsOf(model("Demo-35B-A3B-oQ8e-mtp")), status: model("Demo-35B-A3B-oQ8e-mtp").status, screen: screen(), aura: screen("9") }`,
     studioOmp,
   )
   // omp holds two connections and oMLX's app three: each is one caller, and the app comes last.
@@ -786,13 +814,13 @@ test("an omp session is named by its title, and a server's own app is listed onc
   assert.ok(
     lines[1]?.includes("omp · Harness: make the broker reconnect  →  Demo-35B-A3B-oQ8e-mtp"),
   )
-  // In the machine view, the generating card says the same.
-  const machine = found.machine as string[]
+  // On the aura page, the generating card says the same.
+  const aura = found.aura as string[]
   assert.ok(
-    machine.some((line) => line.includes("│for omp · Harness")),
+    aura.some((line) => line.includes("│for omp · Harness")),
     "the generating card",
   )
-  assert.ok(machine.some((line) => line.includes("busy · last reply 83.3 tok/s")))
+  assert.ok(aura.some((line) => line.includes("busy · last reply 83.3 tok/s")))
 })
 
 test("omp's title loses its icon glyph and stays one short line", async () => {
@@ -851,6 +879,13 @@ test("an omp reply's numbers come from its own metadata, never from its conversa
     output: 1000,
     context: 41400,
     stop: "toolUse",
+    input: 400,
+    cached: 40000,
+    reasoning: 0,
+    prompt: 0,
+    overhead: 0,
+    schemas: 0,
+    epoch: -1,
   })
   assert.equal(turn && turnRate(turn), 100)
   // A user's message, a reply cut short and a huge line with no metadata are no replies.
@@ -939,4 +974,29 @@ test("a stopped reply counts nothing: the context and speed are the last real re
   assert.equal(stopped?.ms, 0)
   const work = { turns: [real, stopped], compactions: [] } as never
   assert.equal(lastMeasured(work), real)
+})
+
+test("omp lines from other shapes still read: compaction counts in any order, hyphens, exponents", async () => {
+  const { compactionOf, turnOf } =
+    await import("../../../examples/macpulse/sources/tracing/turns.ts")
+  const { ompTitle } = await import("../../../examples/macpulse/sources/tracing/omp.ts")
+  const squeeze = compactionOf(
+    '{"type":"compaction","timestamp":"2026-04-20T09:50:00.000Z","tokensAfter":20000,"summary":"x","tokensBefore":60000}',
+  )
+  assert.deepEqual(squeeze && [squeeze.before, squeeze.after], [60000, 20000])
+  const reply = turnOf(
+    '{"type":"message","message":{"role":"assistant","content":[],"provider":"anthropic","model":"m","usage":{"input":100,"output":200,"cacheRead":3000,"cacheWrite":700},"stopReason":"stop-sequence","duration":1.2e4,"ttft":5e2,"completedAt":9000}}',
+  )
+  assert.equal(reply?.stop, "stop-sequence")
+  assert.equal(reply?.ms, 12000)
+  assert.equal(reply?.ttft, 500)
+  assert.equal(reply?.context, 100 + 3000 + 700 + 200, "what was written to the cache counts")
+  // Half of a broken pair never reaches the screen.
+  assert.equal(ompTitle('{"type":"title","title":"\\ud83d broken"}'), "broken")
+})
+
+test("a pulsing colour is a style's hex colour, not a packed number read as white", async () => {
+  const { hexColor } = await import("../../../examples/macpulse/core/theme.ts")
+  assert.equal(hexColor(1, 0.5, 0), "#ff8000")
+  assert.equal(hexColor(-1, 2, 0.2), "#00ff33")
 })

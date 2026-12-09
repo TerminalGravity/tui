@@ -3,31 +3,30 @@ import { shown, state } from "../core/state.ts"
 import { NO_RECT, ui } from "../core/ui.ts"
 import { SHOW_CLOUD } from "../sources/cloud.ts"
 import { showTrouble } from "../sources/trouble.ts"
-import { drawProcesses } from "./apps.ts"
-import { drawAura } from "./aura.ts"
+import { drawProcesses, drawWhoDetails, whoLayout } from "./apps.ts"
 import { drawCloud } from "./cloud.ts"
 import { drawCpu } from "./cpu.ts"
 import { drawFooter } from "./footer.ts"
 import { drawGpu } from "./gpu.ts"
 import { drawHeader } from "./header.ts"
+import { drawLounge } from "./lounge.ts"
 import { drawMemory } from "./memory.ts"
 import { drawModels } from "./models.ts"
 import { drawNetwork } from "./network.ts"
 import { drawOverlay } from "./overlay.ts"
 import { drawPower } from "./power.ts"
-import { drawRail, drawVitals } from "./rail.ts"
+import { drawVitals } from "./rail.ts"
 import { drawThermals } from "./thermals.ts"
 import { drawTrouble } from "./trouble.ts"
 import { drawNow, storyOf } from "./turns.ts"
 
-// Two views. The overview is laid out by the questions it answers: under the header, what is
-// happening now; then who is using what, on the left; the models and their replies in the
-// middle; and the machine's vitals on the right, or in a strip when the window is narrower. The
-// machine view is the hardware at full size, for when the machine itself is the question.
+// Four pages, each about one thing, on 1, 2, 3 and 9: the work the models are doing and for
+// whom; who is using what; the machine at full size; and the aura, with what the models wrote
+// lately and the fun facts. The pages about work keep the machine's vitals in a strip at the
+// bottom, so it's never out of sight.
 
-/** The overview's breakpoints: three columns from this wide, two from the next, else one. */
-const WIDE = 200
-const MEDIUM = 100
+/** From this wide, the pages about work keep the machine's vitals in a strip at the bottom. */
+const MEDIUM = 80
 
 function glide(frame: Frame) {
   const step = Math.min(1, frame.delta / 250)
@@ -41,41 +40,48 @@ function glide(frame: Frame) {
   }
 }
 
-function overview(frame: Frame, body: Rect) {
-  const { columns, rows } = frame.rect
-  const strip = columns < WIDE && columns >= MEDIUM ? (rows >= 45 ? 2 : 1) : 0
-  const [panels, vitals] = split(body, "rows", [-1, strip])
-  if (!panels) {
-    return
-  }
-  ui.rects.who = NO_RECT
-  ui.rects.models = NO_RECT
-  if (columns >= WIDE) {
-    const [who, middle, rail] = split(panels, "columns", [78, -1, 46])
-    if (who && middle && rail) {
-      drawProcesses(frame, who)
-      drawModels(frame, middle)
-      drawRail(frame, rail)
-    }
-  } else if (columns >= MEDIUM) {
-    const [who, middle] = split(panels, "columns", [-5, -6])
-    if (who && middle) {
-      drawProcesses(frame, who)
-      drawModels(frame, middle)
-    }
-  } else if (ui.focus === "who") {
-    drawProcesses(frame, panels)
-  } else {
-    drawModels(frame, panels)
-  }
+/** The body with the vitals strip under it, when the window is wide enough to read one. */
+function withVitals(frame: Frame, body: Rect) {
+  const strip = frame.rect.columns >= MEDIUM ? (frame.rect.rows >= 45 ? 2 : 1) : 0
+  const [main, vitals] = split(body, "rows", [-1, strip])
   if (vitals && strip) {
     drawVitals(frame, vitals)
   }
+  return main
 }
 
-/** The hardware at full size: the CPU and GPU charts, the four small panels, apps and the aura. */
+/** Work, on 1: the models and what they're doing for whom, the whole width given to it. */
+function work(frame: Frame, body: Rect) {
+  const main = withVitals(frame, body)
+  if (main) {
+    drawModels(frame, main)
+  }
+}
+
+/** Who, on 2: every agent, container and app, and beside them the details of the one picked. */
+function who(frame: Frame, body: Rect) {
+  const main = withVitals(frame, body)
+  if (!main) {
+    return
+  }
+  whoLayout.beside = main.columns >= 150
+  if (!whoLayout.beside) {
+    drawProcesses(frame, main)
+    return
+  }
+  const [list, details] = split(main, "columns", [
+    Math.min(118, Math.floor(main.columns * 0.6)),
+    -1,
+  ])
+  if (list && details) {
+    drawProcesses(frame, list)
+    drawWhoDetails(frame, details)
+  }
+}
+
+/** The machine, on 3: the hardware at full size, the charts above and the four panels below. */
 function machine(frame: Frame, body: Rect) {
-  const [top, middle, bottom] = split(body, "rows", [-3, 8, -6])
+  const [top, middle] = split(body, "rows", [-3, -2])
   if (top) {
     const [cpu, gpu] = split(top, "columns", [-1, -1])
     if (cpu && gpu) {
@@ -92,35 +98,27 @@ function machine(frame: Frame, body: Rect) {
       drawNetwork(frame, net)
     }
   }
-  if (bottom) {
-    const [procs, modelArea, aura] = split(bottom, "columns", [-4, -4, -2])
-    if (procs && modelArea && aura) {
-      drawProcesses(frame, procs)
-      drawModels(frame, modelArea)
-      // The cloud panel is off for now, so the aura keeps the whole column.
-      if (SHOW_CLOUD && aura.rows >= 16) {
-        const [cloud, rest] = split(aura, "rows", [-3, -2])
-        if (cloud && rest) {
-          drawCloud(frame, cloud)
-          drawAura(frame, rest)
-        }
-      } else {
-        drawAura(frame, aura)
-      }
-    }
+  if (SHOW_CLOUD && body.rows >= 40) {
+    drawCloud(frame, { ...body, y: body.y + body.rows - 12, rows: 12 })
   }
 }
 
 function view(frame: Frame) {
   glide(frame)
+  ui.rects.who = NO_RECT
+  ui.rects.models = NO_RECT
+  ui.rects.timeline = NO_RECT
   const warning = showTrouble()
   const rows = frame.rect.rows
-  // Three rows for a story, two for a fact when nothing is being done.
-  const now = ui.view === "overview" ? (rows >= 40 && storyOf() ? 3 : rows >= 26 ? 2 : 1) : 0
-  const [header, banner, band, body, footer] = split(frame.rect, "rows", [
+  // The story of the work being done heads the pages about it: three rows for a story, two
+  // for what happened last when there's none.
+  const told = ui.view === "work" || ui.view === "who"
+  const now = told ? (rows >= 40 && storyOf() ? 3 : rows >= 26 ? 2 : 1) : 0
+  const [header, banner, band, , body, footer] = split(frame.rect, "rows", [
     1,
     warning ? 2 : 0,
     now,
+    now && rows >= 30 ? 1 : 0,
     -1,
     1,
   ])
@@ -136,8 +134,12 @@ function view(frame: Frame) {
   if (body) {
     if (ui.view === "machine") {
       machine(frame, body)
+    } else if (ui.view === "aura") {
+      drawLounge(frame, body)
+    } else if (ui.view === "who") {
+      who(frame, body)
     } else {
-      overview(frame, body)
+      work(frame, body)
     }
   }
   if (footer) {

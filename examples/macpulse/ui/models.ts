@@ -4,49 +4,22 @@ import {
   matchesShortcut,
   type Frame,
   type Rect,
-  rgb,
   text,
   truncate,
-  widthOf,
 } from "../../../packages/tui/src/index.ts"
 import { localTime, now } from "../core/clock.ts"
 import { bytes, compactDuration, monthDay, pad, short, tokens } from "../core/format.ts"
 import { AMBER, FAINT, GREEN, MUTED, PINK, TEAL, TEXT, VIOLET } from "../core/theme.ts"
-import { ui } from "../core/ui.ts"
+import { NO_RECT, ui } from "../core/ui.ts"
 import { installed, models, pick, shortOwner } from "../sources/models/model.ts"
 import { unload, unloadingOf } from "../sources/models/access.ts"
 import { gpuOf, openOf, statusOf } from "../sources/models/status.ts"
 import { slowdowns, speedStats } from "../sources/speed.ts"
 import { activity } from "../sources/tracing/activity.ts"
-import { clientsOf, servers } from "../sources/tracing/clients.ts"
+import { clientsOf } from "../sources/tracing/clients.ts"
 import { jobLeft, jobSilent, jobsOf, jobStalled } from "../sources/tracing/jobs.ts"
-import { drawReplies, drawTurns } from "./turns.ts"
+import { drawReplies, drawTurns, hasReplies, livePulse } from "./turns.ts"
 import { label, meterRow, panel } from "./widgets.ts"
-
-/** What's serving outside any app, wrapped over `rows` lines: "serving  :8797 python · webhook · …". */
-function drawServers(frame: Frame, inner: Rect, y: number, rows: number) {
-  if (!servers.length || rows < 1) {
-    return
-  }
-  const start = text(frame, inner.x, y, "serving  ", { fg: FAINT }, inner)
-  const end = inner.x + inner.columns
-  let x = start
-  let row = 0
-  for (const server of servers) {
-    const part = `:${server.port} ${server.name}`
-    const sep = x > start ? " · " : ""
-    if (x + widthOf(sep + part) > end) {
-      if (++row >= rows) {
-        break
-      }
-      x = start
-      text(frame, x, y + row, part, { fg: MUTED }, inner)
-      x += widthOf(part)
-      continue
-    }
-    x = text(frame, x, y + row, sep + part, { fg: MUTED }, inner)
-  }
-}
 
 /** What the models did while macpulse watched: "12:41  coder-14b for eval-batch  2m 10s". */
 function drawActivity(frame: Frame, inner: Rect, y: number, rows: number) {
@@ -83,6 +56,7 @@ function drawActivity(frame: Frame, inner: Rect, y: number, rows: number) {
 function drawModels(frame: Frame, rect: Rect) {
   const list = [...models.values()].toSorted((a, b) => a.id.localeCompare(b.id))
   ui.rects.models = rect
+  ui.rects.replies = NO_RECT
   const inner = panel(
     frame,
     rect,
@@ -105,7 +79,6 @@ function drawModels(frame: Frame, rect: Rect) {
     if (shelf) {
       text(frame, inner.x, inner.y + 3, `installed · ${shelf}`, { fg: FAINT }, inner)
     }
-    drawServers(frame, inner, inner.y + 5, Math.min(2, inner.rows - 5))
     return
   }
   // Unless one was picked with m, follow whichever is generating.
@@ -118,7 +91,6 @@ function drawModels(frame: Frame, rect: Rect) {
     return
   }
   pick.id = model.id
-  const pulse = 0.5 + 0.5 * Math.sin(frame.time / 180)
   let y = inner.y
 
   // With more than one loaded, a line each, and the chosen one in full below.
@@ -136,14 +108,7 @@ function drawModels(frame: Frame, rect: Rect) {
     const chosen = item.id === model.id
     const live = status === "generating" || status === "reading prompt" || status === "busy"
     text(frame, inner.x, y, chosen ? "▸" : " ", { fg: TEXT, bold: true }, inner)
-    text(
-      frame,
-      inner.x + 1,
-      y,
-      "●",
-      { fg: live ? rgb(pulse * 0.4, 0.5 + pulse * 0.5, 0.4) : FAINT },
-      inner,
-    )
+    text(frame, inner.x + 1, y, "●", { fg: live ? livePulse(frame) : FAINT }, inner)
     const right = `${shortOwner(item.owner).padStart(9)} ${(item.size ? bytes(item.size, 0) : "").padStart(sizeWidth - 3)}  ${status.padEnd(10)}`
     const nameWidth = Math.max(4, inner.columns - 3 - right.length - 1)
     text(
@@ -172,14 +137,7 @@ function drawModels(frame: Frame, rect: Rect) {
   } else {
     const [status, color] = statusOf(model)
     const live = status !== "idle" && status !== "offline"
-    const x = text(
-      frame,
-      inner.x,
-      y,
-      "●",
-      { fg: live ? rgb(pulse * 0.4, 0.5 + pulse * 0.5, 0.4) : FAINT },
-      inner,
-    )
+    const x = text(frame, inner.x, y, "●", { fg: live ? livePulse(frame) : FAINT }, inner)
     text(
       frame,
       x + 1,
@@ -486,20 +444,33 @@ function drawModels(frame: Frame, rect: Rect) {
     : shelf
       ? `installed · ${shelf}`
       : ""
-  text(frame, inner.x, bottom - 2, session, { fg: MUTED }, inner)
-  const room = Math.min(2, bottom - 3 - y)
-  drawServers(frame, inner, bottom - 2 - room, room)
+  text(
+    frame,
+    inner.x,
+    bottom - 2,
+    session,
+    { fg: shelf && !model.metrics.size ? FAINT : MUTED },
+    inner,
+  )
   // An agent's replies, on a timeline that takes the room, leaving a few rows for recent runs.
-  const free = bottom - 3 - room - y
+  const free = bottom - 3 - y
+  // A reply's details in place of the table, on a narrow panel, take what the chart can spare.
+  const detail = ui.focus === "timeline" && ui.timeline.open && ui.timeline.cursor >= 0
+  const share = detail && inner.columns < 150 ? 0.3 : 0.45
   const turns =
     free >= 7
-      ? drawTurns(frame, inner, y + 1, Math.min(20, Math.max(7, Math.floor(free * 0.45))), model) +
-        1
+      ? drawTurns(
+          frame,
+          inner,
+          y + 1,
+          Math.min(20, Math.max(detail ? 5 : 7, Math.floor(free * share))),
+          model,
+        ) + 1
       : 0
   // Under the timeline, the replies themselves, a line each; else the recent runs.
-  const replies = drawReplies(frame, inner, y + 1 + turns, bottom - 3 - room - y - turns, model)
+  const replies = drawReplies(frame, inner, y + 1 + turns, bottom - 3 - y - turns, model)
   if (!replies) {
-    drawActivity(frame, inner, y + 1 + turns, bottom - 3 - room - y - turns)
+    drawActivity(frame, inner, y + 1 + turns, bottom - 3 - y - turns)
   }
   const meta = [
     model.engine === "llama.cpp" && model.build ? `llama.cpp ${model.build}` : "",
@@ -524,7 +495,7 @@ function modelsKeys(key: Key) {
     pick.manual = true
     return true
   }
-  if (matchesShortcut(key, "enter") && ui.rects.timeline.rows > 0) {
+  if (matchesShortcut(key, "enter") && hasReplies()) {
     ui.focus = "timeline"
     return true
   }

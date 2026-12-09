@@ -1,8 +1,8 @@
-import { type Color, type Frame, type Rect, rgb, text } from "../../../packages/tui/src/index.ts"
+import { type Color, type Frame, type Rect, text } from "../../../packages/tui/src/index.ts"
 import { localTime, now } from "../core/clock.ts"
 import { duration, pad } from "../core/format.ts"
 import { info } from "../core/state.ts"
-import { AMBER, BLUE, GREEN, MUTED, TEAL, TEXT } from "../core/theme.ts"
+import { AMBER, BLUE, GREEN, hexColor, MUTED, TEAL, TEXT } from "../core/theme.ts"
 import { focus } from "../sources/focus.ts"
 
 /**
@@ -23,7 +23,7 @@ const CHANNEL = channelBadge(process.env.MACPULSE_CHANNEL)
 
 function drawHeader(frame: Frame, rect: Rect) {
   const pulse = 0.5 + 0.5 * Math.sin(frame.time / 300)
-  const dot = rgb(0.2 + pulse * 0.8, 0.3 + pulse * 0.3, 0.6 + pulse * 0.4)
+  const dot = hexColor(0.2 + pulse * 0.8, 0.3 + pulse * 0.3, 0.6 + pulse * 0.4)
   let x = text(frame, rect.x + 1, rect.y, "◉", { fg: dot }, rect)
   x = text(frame, x + 1, rect.y, "macpulse", { fg: TEXT, bold: true }, rect)
   if (CHANNEL) {

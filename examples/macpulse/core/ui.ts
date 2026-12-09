@@ -10,10 +10,10 @@ const NO_RECT: Rect = { x: 0, y: 0, columns: 0, rows: 0 }
 const SPANS = [2, 5, 10, 30, 60, 180]
 
 const ui = {
-  /** "overview": who, models and the machine rail; "machine": the full-size hardware panels. */
-  view: "overview",
-  /** The focused panel: "who", "models" or "timeline". */
-  focus: "who",
+  /** The page: "work", "who", "machine" or "aura". */
+  view: "work",
+  /** The focused panel, on its page: "models" or "timeline" on work, "who" on who. */
+  focus: "models",
   help: false,
   who: {
     /** The selected row, counted over every row the panel lists, scrolled or not. */
@@ -30,8 +30,17 @@ const ui = {
   timeline: {
     /** Index into SPANS. */
     span: 2,
-    /** The selected reply, counted back from the newest; -1 for none. */
+    /**
+     * The selected reply or compaction, counted back from the newest row of the replies table;
+     * -1 for none. The table, the lanes and the chart share it.
+     */
     cursor: -1,
+    /** When the selected one happened, so it stays selected as new replies come in. */
+    at: 0,
+    /** Whether the selected one's details are open. */
+    open: false,
+    /** The replies table's first row drawn, so the selected one stays in sight. */
+    scroll: 0,
   },
   /** A question asked before doing something: Enter or y does it, Esc or n doesn't. */
   confirm: null as null | { title: string; lines: string[]; act: string; run: () => void },
@@ -39,7 +48,7 @@ const ui = {
   notice: "",
   noticeAt: 0,
   /** Where each panel was drawn this frame, for the mouse. */
-  rects: { who: NO_RECT, models: NO_RECT, timeline: NO_RECT },
+  rects: { who: NO_RECT, models: NO_RECT, timeline: NO_RECT, replies: NO_RECT },
 }
 
 /** The timeline's span in milliseconds. */

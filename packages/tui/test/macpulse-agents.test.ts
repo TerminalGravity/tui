@@ -40,10 +40,16 @@ await advance(6500)
 
 const SECRET = "FIXTURE-SECRET"
 
-function screen() {
+/** The dashboard after `press`, then back on the work page for the next look. */
+function screen(press = "") {
   const app = createTestApp({ fps: 30, view, keys, columns: 200, rows: 56 })
+  for (const key of press.split(" ").filter(Boolean)) {
+    app.press(key)
+  }
   app.advance(100)
-  return app.screen()
+  const lines = app.screen()
+  app.press("1")
+  return lines
 }
 
 function snapshot(dir: string, env: Record<string, string> = {}) {
@@ -209,7 +215,9 @@ test("session names fold into ranges", () => {
 
 test("the apps panel lists agent-browser's sessions under it, by agent and project", () => {
   // Each row up to the apps panel's right border, wherever the layout puts it.
-  const lines = screen().map((line) => line.slice(0, line.indexOf("││") + 2).replace(/([^\s│]) {2,}/g, "$1  "))
+  const lines = screen("2").map((line) =>
+    line.slice(0, line.indexOf("││") + 2).replace(/([^\s│]) {2,}/g, "$1  "),
+  )
   const at = lines.findIndex((line) => line.includes("agent-browser · 5 sessions"))
   assert.ok(at > 0, "the agent-browser row is on screen")
   assert.deepEqual(lines.slice(at, at + 7), [
@@ -236,15 +244,15 @@ test("no secret from an environment reaches the state, the screen or the facts",
     launchers: [6101, 6102, 6103, 6201, 6301].map((pid) => agentOf(pid)),
     browsers,
     procs: state.procs,
-    screen: screen(),
+    screen: [1, 2, 3, 9].map((page) => screen(String(page))),
     facts: facts(),
   })
   assert.ok(!seen.includes(SECRET))
   assert.ok(!seen.includes("CODEX_HOME"))
 })
 
-test("macpulse draws the agent-browser fixture's screen, cell for cell", () => {
-  const result = snapshot(fixture)
+test("macpulse draws the agent-browser fixture's who page, cell for cell", () => {
+  const result = snapshot(fixture, { MACPULSE_PRESS: "2" })
   assert.equal(result.stderr, "")
   assert.equal(result.stdout, readFileSync(join(fixture, "screen.txt"), "utf8"))
   assert.ok(!result.stdout.includes(SECRET))

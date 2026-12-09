@@ -2,7 +2,6 @@ import {
   drawSparkline,
   type Frame,
   type Rect,
-  rgb,
   type SparklineOptions,
   type StyleInput,
   text,
@@ -10,7 +9,7 @@ import {
 } from "../../../packages/tui/src/index.ts"
 import { now } from "../core/clock.ts"
 import { compactDuration, short, tokens } from "../core/format.ts"
-import { AMBER, FAINT, GREEN, MUTED, TEAL, TEXT } from "../core/theme.ts"
+import { AMBER, FAINT, GREEN, hexColor, MUTED, TEAL, TEXT } from "../core/theme.ts"
 import { type LocalModel, models } from "../sources/models/model.ts"
 import { gpuOf, openOf, statusOf } from "../sources/models/status.ts"
 import { callerCount, whoOf } from "../sources/tracing/activity.ts"
@@ -298,7 +297,7 @@ function drawGenerating(frame: Frame, rect: Rect) {
   if (rows.header) {
     const pulse = 0.5 + 0.5 * Math.sin(frame.time / 180)
     pulsing.fg =
-      card.kind === "reading" ? AMBER : live ? rgb(pulse * 0.4, 0.5 + pulse * 0.5, 0.4) : FAINT
+      card.kind === "reading" ? AMBER : live ? hexColor(pulse * 0.4, 0.5 + pulse * 0.5, 0.4) : FAINT
     const x = text(frame, rect.x, y, live ? "▶ " : "◦ ", pulsing, rect)
     const fits = rect.columns - 2 - (card.more ? card.more.length + 1 : 0)
     const [title, brief] = TITLES[card.kind] ?? ["", ""]
@@ -348,4 +347,4 @@ function drawGenerating(frame: Frame, rect: Rect) {
   }
 }
 
-export { drawGenerating, planGenerating }
+export { DIGITS, drawGenerating, planGenerating, POINT }

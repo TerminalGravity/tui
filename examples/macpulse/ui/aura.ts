@@ -67,13 +67,17 @@ function currentFact(time: number, columns: number) {
 const band = { x: 0, y: 0, columns: 0, rows: 0 }
 const below = { x: 0, y: 0, columns: 0, rows: 0 }
 
-function drawAura(frame: Frame, rect: Rect) {
-  const inner = panel(frame, rect, "GPU aura · fun facts", PINK)
+/**
+ * The aura panel: the plasma, the card for what's generating, and a fact. A tall one, on the aura
+ * page, lets the plasma take every row the card leaves and leaves the facts to their own panel.
+ */
+function drawAura(frame: Frame, rect: Rect, tall = false) {
+  const inner = panel(frame, rect, tall ? "GPU aura" : "GPU aura · fun facts", PINK)
   if (inner.rows < 2) {
     return
   }
   const lines = currentFact(frame.time, inner.columns)
-  const factRows = inner.rows >= 24 ? 4 : inner.rows >= 12 ? 3 : inner.rows >= 7 ? 2 : 0
+  const factRows = tall ? 0 : inner.rows >= 24 ? 4 : inner.rows >= 12 ? 3 : inner.rows >= 7 ? 2 : 0
   const gap = inner.rows >= 18 ? 1 : 0
   const card = planGenerating(
     frame.time,
@@ -83,7 +87,10 @@ function drawAura(frame: Frame, rect: Rect) {
   band.x = inner.x
   band.y = inner.y
   band.columns = inner.columns
-  band.rows = Math.max(0, Math.min(AURA_MAX, inner.rows - factRows - card - (card ? gap * 2 : 0)))
+  band.rows = Math.max(
+    0,
+    Math.min(tall ? inner.rows : AURA_MAX, inner.rows - factRows - card - (card ? gap * 2 : 0)),
+  )
   const load = shown.gpu
   plasma.phase += (frame.delta / 1000) * (0.4 + load * 3)
   plasma.load = load

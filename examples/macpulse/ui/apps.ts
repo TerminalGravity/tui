@@ -336,8 +336,10 @@ function drawProcesses(frame: Frame, rect: Rect) {
   const hosts = others.filter(hosted)
   others = others.filter((app) => !hosted(app))
 
-  // The details of the selected row take the bottom third, the list what's left above them.
-  const drawerRows = ui.who.open ? Math.min(8, Math.max(5, Math.floor(inner.rows / 3))) : 0
+  // The details of the selected row take the bottom third, the list what's left above them,
+  // unless the page shows them beside the list.
+  const drawerRows =
+    ui.who.open && !whoLayout.beside ? Math.min(8, Math.max(5, Math.floor(inner.rows / 3))) : 0
   const drawer = drawerRows && bottom - drawerRows - y >= 4 ? drawerRows : 0
   const end = bottom - drawer
   const room = Math.max(0, end - y - 1)
@@ -659,6 +661,7 @@ function drawProcesses(frame: Frame, rect: Rect) {
     )
   }
   const chosen = rows[picked]
+  whoLayout.chosen = chosen
   if (drawer && chosen) {
     drawDetails(frame, { ...inner, y: end, rows: drawer }, chosen)
   }
@@ -670,9 +673,11 @@ function usage(memory: number, cpu: number, gpu: number) {
 
 // The selected row's details, under a rule: who it is, its processes, what it uses and which
 // model it serves or calls.
-function drawDetails(frame: Frame, area: Rect, line: WhoRow) {
-  text(frame, area.x, area.y, "─".repeat(area.columns), { fg: FAINT }, area)
-  let y = area.y + 1
+function drawDetails(frame: Frame, area: Rect, line: WhoRow, rule = true) {
+  if (rule) {
+    text(frame, area.x, area.y, "─".repeat(area.columns), { fg: FAINT }, area)
+  }
+  let y = area.y + (rule ? 1 : 0)
   const field = (name: string, value: string, color: Color = TEXT) => {
     if (y >= area.y + area.rows || !value) {
       return
@@ -740,6 +745,36 @@ function drawDetails(frame: Frame, area: Rect, line: WhoRow) {
     )
   }
   field("bundle", app.bundle)
+}
+
+/** Whether the page draws the selected row's details beside the list, and which row that is. */
+const whoLayout: { beside: boolean; chosen: WhoRow | undefined } = {
+  beside: false,
+  chosen: undefined,
+}
+
+/** The selected row's details, in a panel of their own beside the list. */
+function drawWhoDetails(frame: Frame, rect: Rect) {
+  const inner = panel(frame, rect, "Details", TEAL)
+  const chosen = whoLayout.chosen
+  if (!chosen) {
+    text(frame, inner.x + 1, inner.y + 1, "Nothing selected.", { fg: MUTED }, inner)
+    return
+  }
+  drawDetails(
+    frame,
+    { ...inner, x: inner.x + 1, y: inner.y + 1, columns: inner.columns - 2, rows: inner.rows - 1 },
+    chosen,
+    false,
+  )
+  text(
+    frame,
+    inner.x + 1,
+    inner.y + inner.rows - 1,
+    truncate("↑↓ or a click picks a row · → ← unfold and fold · s sorts", inner.columns - 2),
+    { fg: FAINT },
+    inner,
+  )
 }
 
 function move(by: number) {
@@ -818,4 +853,4 @@ function whoPoint(x: number, y: number, action: string) {
   return true
 }
 
-export { drawProcesses, pinHogs, whoKeys, whoPoint }
+export { drawProcesses, drawWhoDetails, pinHogs, whoKeys, whoLayout, whoPoint }

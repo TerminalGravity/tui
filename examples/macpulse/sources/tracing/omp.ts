@@ -1,15 +1,16 @@
 import { now } from "../../core/clock.ts"
 import { readText, run } from "../../core/io.ts"
 import { mac } from "../../core/state.ts"
-import { projectOf } from "./agents.ts"
+import { projectOf, workingFolders } from "./agents.ts"
 
 // omp, a coding agent in the terminal: each session is a process named omp. omp keeps, for each
 // terminal, its working folder and the file of the session open there, and that file's first line
 // is the title omp gave the session. Only that line is read, never the conversation after it.
 const OMP_TERMINALS = `${mac.home}/.omp/agent/terminal-sessions`
+const OMP_SESSIONS = `${mac.home}/.omp/agent/sessions`
 
-// Characters that aren't text, ones that turn text around, and the icon-font glyphs omp puts
-// before a title, from Unicode's private use areas.
+// Characters that aren't text, ones that turn text around, halves of a broken pair, and the
+// icon-font glyphs omp puts before a title, from Unicode's private use areas.
 function isText(point: number) {
   return (
     point > 0x1f &&
@@ -17,6 +18,9 @@ function isText(point: number) {
     !(point >= 0x200e && point <= 0x200f) &&
     !(point >= 0x202a && point <= 0x202e) &&
     !(point >= 0x2066 && point <= 0x2069) &&
+    !(point >= 0xd800 && point <= 0xdfff) &&
+    !(point >= 0x206a && point <= 0x206f) &&
+    point !== 0x061c &&
     !(point >= 0xe000 && point <= 0xf8ff) &&
     point < 0xf0000
   )
@@ -89,6 +93,25 @@ async function askOmp(pids: number[]) {
         })
       }),
   )
+  // An omp run without a terminal, like `omp -p` started by another tool, has no pointer: its
+  // session is the newest in the folder omp keeps for its working folder.
+  const headless = asking.filter((pid) => !ompNames.has(pid) || ompNames.get(pid)?.at !== at)
+  if (headless.length) {
+    const cwds = await workingFolders(headless)
+    await Promise.all(
+      [...cwds].map(async ([pid, cwd]) => {
+        const dir = sessionsOf(cwd)
+        const file = dir
+          ? ((await run("ls", ["-t", dir])).split("\n").find((name) => name.endsWith(".jsonl")) ??
+            "")
+          : ""
+        const path = file ? `${dir}/${file}` : ""
+        const title = path ? ompTitle(await run("head", ["-n", "1", path])) : ""
+        const about = title || projectOf(cwd)
+        ompNames.set(pid, { name: about ? `omp · ${about}` : "omp", title, path, at })
+      }),
+    )
+  }
   for (const pid of asking) {
     if (!ompNames.has(pid)) {
       ompNames.set(pid, { name: "omp", title: "", path: "", at })
@@ -96,9 +119,18 @@ async function askOmp(pids: number[]) {
   }
 }
 
+/** The folder omp keeps a working folder's sessions in: ~/code/app is "-code-app". */
+function sessionsOf(cwd: string) {
+  const home = mac.home
+  if (!home || !cwd.startsWith(`${home}/`)) {
+    return ""
+  }
+  return `${OMP_SESSIONS}/${cwd.slice(home.length).replaceAll("/", "-")}`
+}
+
 /** An omp session's name for the models panel: its title, else its project, else omp. */
 function ompName(pid: number) {
   return ompNames.get(pid)?.name ?? "omp"
 }
 
-export { askOmp, ompName, ompNames, ompTitle }
+export { askOmp, ompName, ompNames, ompTitle, sessionsOf }

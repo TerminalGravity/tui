@@ -22,8 +22,8 @@ await advance(6500)
 
 /** A fresh look at the dashboard, as it is when it starts, `columns` by `rows`. */
 function open(columns = 236, rows = 60) {
-  ui.view = "overview"
-  ui.focus = "who"
+  ui.view = "work"
+  ui.focus = "models"
   ui.help = false
   ui.confirm = null
   ui.timeline.span = 2
@@ -40,21 +40,53 @@ function has(lines: string[], text: string) {
   return lines.some((line) => line.includes(text))
 }
 
-test("tab moves the focus from who to the models to the replies, and the footer follows", () => {
+/** Whether the footer shows `label`, a page's key and name, raised like an open tab. */
+function raised(app: ReturnType<typeof open>, label: string) {
+  const at = app.find(label)
+  assert.ok(at, `${label} is on screen`)
+  assert.equal(at.y, app.screen().length - 1, `${label} is in the footer`)
+  return app.cell(at.x - 1, at.y).bg !== "default" && app.cell(at.x, at.y).bold
+}
+
+test("tab moves the focus from the models to the replies, and the footer follows", () => {
   const app = open()
-  assert.ok(has(app.screen(), "╭ ▸Who"), "who has the focus first")
-  assert.ok(has(app.screen(), "s sort: memory"))
-  app.press("tab")
-  assert.ok(has(app.screen(), "╭ ▸Models · 2 loaded"))
-  assert.ok(!has(app.screen(), "╭ ▸Who"))
+  assert.ok(has(app.screen(), "╭ ▸Models · 2 loaded"), "the models have the focus first")
   assert.ok(has(app.screen(), "u unload"))
   app.press("tab")
   assert.ok(has(app.screen(), "▸ replies · last 10m"))
+  assert.ok(!has(app.screen(), "╭ ▸Models"))
   assert.ok(has(app.screen(), "+ - zoom"))
   app.press("tab")
-  assert.ok(has(app.screen(), "╭ ▸Who"), "and round again")
+  assert.ok(has(app.screen(), "╭ ▸Models · 2 loaded"), "and round again")
   app.press("shift+tab")
   assert.ok(has(app.screen(), "▸ replies · last 10m"), "shift+tab goes back")
+  app.press("2")
+  assert.ok(has(app.screen(), "╭ ▸Who"), "who has the focus on its page")
+  assert.ok(has(app.screen(), "s sort: memory"))
+  app.press("tab")
+  assert.ok(has(app.screen(), "╭ ▸Who"), "and keeps it")
+})
+
+test("1, 2, 3 and 9 open the pages, and the footer raises the open one", () => {
+  const app = open()
+  assert.ok(raised(app, "1 work"))
+  for (const [key, page, name] of [
+    ["2", "who", "2 who"],
+    ["3", "machine", "3 machine"],
+    ["9", "aura", "9 aura"],
+    ["1", "work", "1 work"],
+  ] as const) {
+    app.press(key)
+    assert.equal(ui.view, page)
+    assert.ok(raised(app, name), `${name} is raised`)
+    for (const other of ["1 work", "2 who", "3 machine", "9 aura"]) {
+      if (other !== name) {
+        assert.ok(!raised(app, other), `${other} is not raised on ${page}`)
+      }
+    }
+  }
+  app.press("2")
+  assert.ok(has(app.screen(), " 2 who "))
 })
 
 test("? shows every key, and any key closes it", () => {
@@ -71,7 +103,6 @@ test("? shows every key, and any key closes it", () => {
 
 test("u asks before unloading, says who will lose a reply, and esc leaves it loaded", () => {
   const app = open()
-  app.press("tab")
   app.press("u")
   const asked = app.screen()
   assert.ok(has(asked, " Are you sure? "))
@@ -88,7 +119,6 @@ test("u asks before unloading, says who will lose a reply, and esc leaves it loa
 
 test("confirming an unload goes through the engine, and the footer says what it did", async () => {
   const app = open()
-  app.press("tab")
   app.press("u")
   app.press("enter")
   await advance(100)
@@ -106,7 +136,6 @@ test("+ and - zoom the replies, and the arrows pick one and say what it did", ()
   assert.ok(has(app.screen(), "replies · last 30m"))
   app.type("+")
   app.press("tab")
-  app.press("tab")
   app.press("left")
   const picked = app.screen()
   assert.ok(
@@ -122,33 +151,57 @@ test("+ and - zoom the replies, and the arrows pick one and say what it did", ()
   assert.ok(has(app.screen(), "←→ pick a reply"), "let go of it")
 })
 
-test("3 shows the machine at full size and 1 comes back", () => {
+test("3 shows the machine at full size, 9 the aura, and 1 comes back", () => {
   const app = open()
-  assert.ok(has(app.screen(), "╭ Machine "))
+  assert.ok(has(app.screen(), "Models · 2 loaded"))
   assert.ok(!has(app.screen(), "Fans & Temps"))
   app.press("3")
   const machine = app.screen()
   assert.ok(has(machine, "Fans & Temps"))
-  assert.ok(has(machine, "NOW GENERATING"))
-  assert.ok(!has(machine, "╭ Machine "))
+  assert.ok(!has(machine, "NOW GENERATING"))
+  assert.ok(!has(machine, "Models · 2 loaded"))
+  app.press("9")
+  const aura = app.screen()
+  assert.ok(has(aura, "╭ GPU aura"))
+  assert.ok(has(aura, "Fun facts"))
+  assert.ok(!has(aura, "Fans & Temps"))
   app.press("1")
-  assert.ok(has(app.screen(), "╭ Machine "))
+  assert.ok(has(app.screen(), "Models · 2 loaded"))
 })
 
 test("a click focuses the panel under it; in who it picks the row, and again opens it", () => {
   const app = open()
+  app.press("tab")
+  assert.equal(ui.focus, "timeline")
   const title = app.find("Models · 2 loaded")
   assert.ok(title)
   app.click(title.x, title.y + 3)
   assert.equal(ui.focus, "models")
+  // Wide, the who page shows the picked row's details beside the list.
+  app.press("2")
   const row = app.find("Termy ×3")
   assert.ok(row)
   app.click(row.x, row.y)
   assert.equal(ui.focus, "who")
   const line = app.screen()[row.y] ?? ""
   assert.ok(line.includes("▌  Termy ×3") || line.includes("▌ Termy ×3"), line)
-  app.click(row.x, row.y)
-  assert.ok(has(app.screen(), "processes"), "the second click opens its details")
+  const details = app.find("╭ Details")
+  assert.ok(details)
+  const beside = app
+    .screen()
+    .map((text) => text.slice(details.x))
+    .slice(details.y)
+  assert.ok(has(beside, "Termy"), "the details panel shows the row")
+  assert.ok(has(beside, "processes"))
+  // Narrower, the second click opens them in a drawer.
+  const narrow = open(120, 36)
+  narrow.press("2")
+  const termy = narrow.find("Termy ×3")
+  assert.ok(termy)
+  narrow.click(termy.x, termy.y)
+  assert.ok(!has(narrow.screen(), "processes"))
+  narrow.click(termy.x, termy.y)
+  assert.ok(has(narrow.screen(), "processes"), "the second click opens its details")
 })
 
 test("the wheel over the replies zooms them", () => {
@@ -159,22 +212,31 @@ test("the wheel over the replies zooms them", () => {
   assert.ok(has(app.screen(), "replies · last 5m"))
 })
 
-test("narrower windows keep the panels whole: a vitals strip, then one panel at a time", () => {
-  const medium = open(120, 36).screen()
-  assert.ok(!has(medium, "╭ Machine "), "no rail")
-  const strip = medium.at(-2) ?? ""
-  for (const part of ["CPU", "GPU", "mem"]) {
-    assert.ok(strip.includes(part), `${part} in the strip: ${strip}`)
-  }
-  assert.ok(has(medium, "Who"))
-  assert.ok(has(medium, "Models"))
-  const narrow = open(90, 30)
-  assert.ok(has(narrow.screen(), "Who") && !has(narrow.screen(), "Models ·"), "only who")
-  narrow.press("tab")
-  assert.ok(has(narrow.screen(), "Models ·") && !has(narrow.screen(), "╭ Who"), "then models")
-  for (const lines of [medium, narrow.screen()]) {
+test("narrower windows keep the panels whole: a vitals strip under work and who", () => {
+  const medium = open(120, 36)
+  for (const [key, title] of [
+    ["1", "Models ·"],
+    ["2", "╭ ▸Who"],
+  ] as const) {
+    medium.press(key)
+    const lines = medium.screen()
+    assert.ok(has(lines, title), title)
+    const strip = lines.at(-2) ?? ""
+    for (const part of ["CPU", "GPU", "mem"]) {
+      assert.ok(strip.includes(part), `${part} in the strip: ${strip}`)
+    }
     for (const line of lines) {
       assert.ok(line.length <= 120, "nothing runs past the screen")
+    }
+  }
+  const narrow = open(90, 30)
+  assert.ok(has(narrow.screen(), "Models ·"), "work shows the models")
+  narrow.press("2")
+  assert.ok(has(narrow.screen(), "╭ ▸Who") && !has(narrow.screen(), "Models ·"), "who shows who")
+  for (const key of ["1", "2", "3", "9"]) {
+    narrow.press(key)
+    for (const line of narrow.screen()) {
+      assert.ok(line.length <= 90, `nothing runs past the screen on ${key}`)
     }
   }
 })

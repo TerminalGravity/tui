@@ -19,6 +19,20 @@ interface Turn {
   context: number
   /** Why it stopped: "toolUse" when the agent goes on to run a tool, "stop" when it's done. */
   stop: string
+  /** The prompt's tokens the model read anew, and those it took from its cache. */
+  input: number
+  cached: number
+  /** Of the output, the tokens spent thinking; 0 when not told. */
+  reasoning: number
+  /**
+   * From omp's snapshot of the prompt, 0 when it wrote none: its tokens, the part of them that
+   * isn't the conversation (the system prompt and the tools), and the tools' schemas alone.
+   */
+  prompt: number
+  overhead: number
+  schemas: number
+  /** How many times the conversation had been compacted by this reply; -1 when not told. */
+  epoch: number
 }
 
 /** The agent squeezing its conversation: when, and from how many tokens to how many. */
@@ -52,12 +66,19 @@ const TAIL = "400"
 const KEEP = 80
 
 const USAGE = /"model":"([^"]+)","usage":\{"input":(\d+),"output":(\d+),"cacheRead":(\d+)/
-const STOP = /"stopReason":"(\w+)"/
-const DURATION = /"duration":([\d.]+)/
-const TTFT = /"ttft":([\d.]+)/
+const STOP = /"stopReason":"([\w-]+)"/
+const DURATION = /"duration":(\d+(?:\.\d+)?(?:e[+-]?\d+)?)/
+const TTFT = /"ttft":(\d+(?:\.\d+)?(?:e[+-]?\d+)?)/
+const CACHE_WRITE = /"cacheWrite":(\d+)/
 const COMPLETED = /"completedAt":(\d+)/
+const REASONING = /"reasoningTokens":(\d+)/
+const PROMPT = /"promptTokens":(\d+)/
+const OVERHEAD = /"nonMessageTokens":(\d+)/
+const SCHEMAS = /"toolSchemaTokens":(\d+)/
+const EPOCH = /"compactionEpoch":(\d+)/
 const STAMP = /^\{"type":"compaction"[^\n]*?"timestamp":"([^"]+)"/
-const SQUEEZE = /"tokensBefore":(\d+),"tokensAfter":(\d+)/
+const BEFORE = /"tokensBefore":(\d+)/
+const AFTER = /"tokensAfter":(\d+)/
 const STARTED = /(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z_[^/]*\.jsonl$/
 
 /** A model reply's numbers from its line, or undefined when the line isn't one. */
@@ -74,13 +95,26 @@ function turnOf(line: string) {
     return undefined
   }
   const output = Number(usage[3])
+  // The snapshot is a flat object of numbers: its keys are read up to its closing brace.
+  const from = meta.indexOf('"contextSnapshot":{')
+  const snapshot = from >= 0 ? meta.slice(from, meta.indexOf("}", from) + 1) : ""
+  const epoch = snapshot.match(EPOCH)
   const turn: Turn = {
     end,
     ms: Number(meta.match(DURATION)?.[1] ?? 0),
     ttft: Number(meta.match(TTFT)?.[1] ?? 0),
     output,
-    context: Number(usage[2]) + Number(usage[4]) + output,
+    // What a provider wrote to its cache this time is in the context too.
+    context:
+      Number(usage[2]) + Number(usage[4]) + Number(meta.match(CACHE_WRITE)?.[1] ?? 0) + output,
     stop: meta.match(STOP)?.[1] ?? "",
+    input: Number(usage[2]),
+    cached: Number(usage[4]),
+    reasoning: Number(meta.match(REASONING)?.[1] ?? 0),
+    prompt: Number(snapshot.match(PROMPT)?.[1] ?? 0),
+    overhead: Number(snapshot.match(OVERHEAD)?.[1] ?? 0),
+    schemas: Number(snapshot.match(SCHEMAS)?.[1] ?? 0),
+    epoch: epoch ? Number(epoch[1]) : -1,
   }
   return turn
 }
@@ -97,12 +131,16 @@ function compactionOf(line: string) {
     return undefined
   }
   const at = Date.parse(line.match(STAMP)?.[1] ?? "")
-  const from = line.lastIndexOf('"tokensBefore":')
-  const squeeze = from >= 0 ? line.slice(from).match(SQUEEZE) : null
-  if (!at || !squeeze) {
+  // The counts come after the summary, in either order: read from the first of them.
+  const marks = [line.lastIndexOf('"tokensBefore":'), line.lastIndexOf('"tokensAfter":')]
+  const from = Math.min(...marks.filter((mark) => mark >= 0))
+  const tail = Number.isFinite(from) ? line.slice(from) : ""
+  const before = tail.match(BEFORE)
+  const after = tail.match(AFTER)
+  if (!at || !before || !after) {
     return undefined
   }
-  const compaction: Compaction = { at, before: Number(squeeze[1]), after: Number(squeeze[2]) }
+  const compaction: Compaction = { at, before: Number(before[1]), after: Number(after[1]) }
   return compaction
 }
 
@@ -191,14 +229,23 @@ function workOf(model: LocalModel) {
   return best
 }
 
-/** Every session working a model, the one with the latest reply first. */
+/**
+ * Every session working a model, the one with the latest reply first. Two processes can be
+ * traced to the same session file; its replies are listed once.
+ */
 function worksOf(model: LocalModel) {
   const name = model.name.toLowerCase()
+  const seen = new Set<string>()
   return [...works.values()]
     .filter((work) => work.model.toLowerCase() === name || model.clients.has(work.name))
     .toSorted(
       (a, b) => (b.turns[b.turns.length - 1]?.end ?? 0) - (a.turns[a.turns.length - 1]?.end ?? 0),
     )
+    .filter((work) => {
+      const fresh = !seen.has(work.path)
+      seen.add(work.path)
+      return fresh
+    })
 }
 
 /** A turn's writing speed in tokens a second, 0 when it isn't known. */
