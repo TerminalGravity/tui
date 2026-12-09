@@ -1,0 +1,9 @@
+    0     0   3.0   0:01.00     20480 kernel_task
+    1     0   0.2   0:01.00     14000 /sbin/launchd
+  400     1   2.0   0:01.00    900000 /Applications/Termy.app/Contents/MacOS/Termy
+ 6100   400   4.0   0:01.00     80000 node
+  500     1   3.0   0:09.00  10171187 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+  520     1   1.0   0:03.00   4508877 /Applications/Slack.app/Contents/MacOS/Slack
+  540     1   0.1   0:00.50    300000 /System/Applications/Notes.app/Contents/MacOS/Notes
+  800     1   0.5   0:01.00     90000 /Applications/oMLX.app/Contents/MacOS/oMLX
+  801   800   1.0   0:01.00   9000000 /Applications/oMLX.app/Contents/MacOS/omlx-server

@@ -1,0 +1,6 @@
+"message":{"model":"claude-sonnet-4-5-20250929","id":"msg_w1"
+"usage":{"input_tokens":12,"cache_creation_input_tokens":40000,"cache_read_input_tokens":0,"output_tokens":1800
+"message":{"model":"claude-opus-4-5-20251101","id":"msg_w2"
+"usage":{"input_tokens":9,"cache_creation_input_tokens":2500,"cache_read_input_tokens":880000,"output_tokens":52000
+"message":{"model":"claude-opus-4-5-20251101","id":"msg_w3"
+"usage":{"input_tokens":6,"cache_creation_input_tokens":1200,"cache_read_input_tokens":98000,"output_tokens":420

@@ -1,0 +1,67 @@
+{
+  "clock": "2026-12-09T18:00:00Z",
+  "utcOffset": 0,
+  "pid": 6100,
+  "host": {
+    "hostname": "studio-max.local",
+    "home": "/Users/demo",
+    "chip": "Apple M5 Max",
+    "memory": 137438953472,
+    "uptime": 10800,
+    "loadavg": [
+      2.1,
+      2.0,
+      1.9
+    ],
+    "cores": [
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1,
+      0.1
+    ]
+  },
+  "run": {
+    "vm_stat": "run/vm_stat.txt",
+    "sysctl -n vm.swapusage": "run/swapusage.txt",
+    "sysctl -n kern.memorystatus_vm_pressure_level": "run/pressure.txt",
+    "sysctl -n iogpu.wired_limit_mb": "run/wired-limit.txt",
+    "ioreg -r -d 1 -c IOAccelerator": "run/ioreg-gpu.txt",
+    "df -k /System/Volumes/Data": "run/df.txt",
+    "sw_vers -productVersion": "run/sw_vers-version.txt",
+    "sw_vers -buildVersion": "run/sw_vers-build.txt",
+    "sysctl -n hw.model": "run/hw-model.txt",
+    "ps -Ao pid=,ppid=,pcpu=,time=,rss=,comm=": "run/ps-comm.txt",
+    "ps -Ao pid=,etime=,pcpu=,rss=,args=": "run/ps-args.txt",
+    "curl -s -m 1 http://127.0.0.1:11434/api/tags": "run/ollama-tags.txt",
+    "/Users/demo/.lmstudio/bin/lms ls --json": "run/lms-ls.txt",
+    "find /Users/demo/.cache/huggingface/hub -maxdepth 2 -path */models--*": "run/hf-find.txt",
+    "du -skL /Users/demo/.cache/huggingface/hub/models--mlx-community--Qwen4-35B-A3B-oQ4e-mtp/snapshots /Users/demo/.cache/huggingface/hub/models--unsloth--bge-small-en-v1.5-GGUF/snapshots /Users/demo/.cache/huggingface/hub/models--mlx-community--GLM-5-Air-106B-A12B-6bit/snapshots /Users/demo/.cache/huggingface/hub/models--Systran--faster-whisper-small.en/snapshots": "run/hf-du.txt",
+    "sqlite3 -readonly /Users/demo/.omp/agent/agent.db select 'perf',model_key,samples,output_tokens,gen_ms,ttft_samples,ttft_ms,updated_at from model_perf select 'usage',model_key,last_used_at from model_usage": "run/omp-db.txt"
+  },
+  "http": {
+    "GET http://127.0.0.1:8000/v1/models/status": {
+      "body": "http/omlx-models.txt"
+    },
+    "GET http://127.0.0.1:8000/api/status": {
+      "body": "http/omlx-api-status.txt"
+    }
+  },
+  "files": {
+    "/Users/demo/.omlx/settings.json": "files/omlx-settings.json",
+    "/Users/demo/.config/macpulse/speeds.json": "files/speeds.json"
+  }
+}

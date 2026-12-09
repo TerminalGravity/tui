@@ -89,6 +89,9 @@ function linger(id: string, current: Callers, at: number, once = "") {
   return counts
 }
 
+/** The last `lsof -nP -iTCP -FpnT` read, for the serving page: what it said, when, and how many reads so far. */
+const lsofSeen = { out: "", at: 0, seq: 0 }
+
 // The containers being read, which the clients sampler leaves to finish on their own.
 const reading = { containers: Promise.resolve() }
 
@@ -111,6 +114,9 @@ async function sampleClients() {
     }
   }
   const out = await run("lsof", ["-nP", "-iTCP", "-FpnT"])
+  lsofSeen.out = out
+  lsofSeen.at = now()
+  lsofSeen.seq++
   const listening = new Map<number, number[]>()
   const links: { pid: number; port: number }[] = []
   let pid = 0
@@ -258,4 +264,14 @@ function isMacpulse(app: string) {
   return app === "macpulse" || app.endsWith(" · macpulse")
 }
 
-export { clientsOf, containersRead, isMacpulse, linger, listServers, sampleClients, servers }
+export {
+  callerName,
+  clientsOf,
+  containersRead,
+  isMacpulse,
+  linger,
+  listServers,
+  lsofSeen,
+  sampleClients,
+  servers,
+}

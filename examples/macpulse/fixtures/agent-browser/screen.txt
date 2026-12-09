@@ -54,5 +54,5 @@
   '╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────╯',
   'CPU 22% ▂▂▂▂▂▂  GPU 0%         mem 16/36 GB  ↓0B/s ↑0B/s',
   'load 3.1 2.8 2.6  pressure normal  swap 0 B  gpu wired 0 B',
-  '  1 work   2 who   3 machine   9 aura    ? help   p pause   q quit                                                                                   ↑↓ select   ⏎ details   →← fold   s sort: memory'
+  '  1 work   2 who   3 machine   4 time   5 agents   6 models   7 serving   8 events   9 aura    ? help   p pause   q quit                             ↑↓ select   ⏎ details   →← fold   s sort: memory'
 ]

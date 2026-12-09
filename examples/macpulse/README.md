@@ -35,6 +35,22 @@ Numbers are in bytes and seconds, and shares go from 0 to 1. Fields are only eve
 - `warnings`: what the dashboard's warning banner would say
 - `agents`: coding agents' CLI sessions by project, each agent's busiest first: `agent` (`claude` or `codex`), `project` (the working folder, short, or `spare` for a background session waiting to be claimed), `sessions`, `memory`, `cpu`, and `background` (how many of those sessions run in the background). A session's memory and CPU include everything it started.
 
+## Pages
+
+The dashboard has a page for each question, opened with its number key. `?` lists every key.
+
+- `1` work: the Now band, which says which agent session is driving which model, how full its context is and how often it was compacted, and what the server is doing. Under it, the models, each session's replies on a timeline, and every reply and compaction in a table. Pick a reply with the arrows or a click; `⏎` opens its details.
+- `2` who: every agent, container and app, with the details of the row you pick beside the list.
+- `3` machine: the CPU, GPU, memory, power, fans and network at full size.
+- `4` time: where the last hour went, one ribbon per session: reading, writing, tools, waiting on you and re-reading after a compaction.
+- `5` agents: every Claude Code, omp and Codex session as a card, with its state, model and tokens, and the cloud quotas omp records.
+- `6` models: every model installed on the Mac, its measured speed, and whether it fits in memory now.
+- `7` serving: every listening port, how far it reaches, what's behind it and who is connected.
+- `8` events: a feed of what changed: models loaded, compactions, sessions starting and ending, containers restarting, memory pressure.
+- `9` aura: the GPU's plasma, what the models wrote lately, a heat ribbon and the fun facts.
+
+Pages 1, 2, 4, 5 and 8 also show one line of what needs a look, under the Now band.
+
 ## How data flows
 
 Sources sample the Mac and write what they find into shared state. Panels read that state when the frame is drawn and never sample anything themselves.
@@ -57,7 +73,8 @@ Sources sample the Mac and write what they find into shared state. Panels read t
 - `state.ts` holds the machine's facts, the sampled readings and their histories.
 - `history.ts` saves the histories to `~/.local/share/macpulse/history.txt` (or `$MACPULSE_HOME`) every 30 seconds and on exit, and loads them at start when they're under ten minutes old, so the charts aren't empty after a launch.
 - `format.ts` formats bytes, durations, token counts and dates, and parses JSON.
-- `theme.ts` holds the colors.
+- `theme.ts` holds the colors, and `hexColor` makes a style's color from red, green and blue.
+- `ui.ts` holds what you're looking at: the page, the focused panel, each selection and a question waiting for an answer.
 
 `sources/` samples the Mac:
 
@@ -76,16 +93,27 @@ Sources sample the Mac and write what they find into shared state. Panels read t
 - `tracing/agents.ts` says which coding agent started a process, Claude Code, Codex or Hermes, whether a Claude Code session runs in the background, and the project it was working in. It is described below.
 - `tracing/sessions.ts` counts Claude Code and Codex CLI sessions, each with everything it started, and adds them up by the project each works in.
 - `tracing/browsers.ts` counts agent-browser's daemons and the Chrome for Testing each one starts into sessions, and adds the sessions up by agent and project.
+- `tracing/omp.ts` names omp sessions by the title omp gave them, through the terminal they run in or, without one, the folder omp keeps their sessions in.
+- `tracing/turns.ts` reads each omp session's replies, compactions, tool runs and your messages from the end of its session file, numbers and names only.
+- `tracing/claude.ts` maps each Claude Code session to its transcript and says whether it's working, thinking or waiting on you, from record types, times and tool names only. `tracing/claude-usage.ts` adds up its tokens and notes its model.
+- `tracing/quota.ts` reads the cloud quotas omp records in its database, without account details.
+- `tracing/hour.ts` works out where each session's time went over a window.
+- `tracing/ports.ts` lists listening ports with how far each reaches, what's behind it and who is connected, with secrets in command lines redacted.
+- `models/library.ts` lists every installed model across oMLX, Ollama, LM Studio and the Hugging Face cache, with measured speeds, and works out whether one fits in memory.
+- `events.ts` notes what changed each second, once a change has held for two samples, and keeps the last 500.
 - `speed.ts` saves each finished run's speed and compares the current speed with the model's history.
 - `cloud.ts` reads Claude Code and Codex session logs; its panel is off for now.
 - `trouble.ts` decides when to warn, and what to suggest.
 
 `ui/` draws:
 
-- `view.ts` lays out the panels and glides the shown values toward the sampled ones.
+- `view.ts` lays out each page and glides the shown values toward the sampled ones. `page.ts` defines a page and `pages.ts` registers the ones in their own files: `page-time.ts`, `page-agents.ts`, `page-models.ts`, `page-serving.ts` and `page-events.ts`.
+- `turns.ts` draws the Now band, the replies timeline and table, and a reply's details; `models.ts` draws the models panel around them.
+- `apps.ts` draws who, `rail.ts` the vitals strip and the machine rail, `lounge.ts` the aura page and `attention.ts` the line of what needs a look.
+- `overlay.ts` draws a question before an action and the help.
 - `widgets.ts` draws a panel's box, a label and a meter row.
 - `cpu.ts`, `gpu.ts`, `memory.ts`, `power.ts`, `thermals.ts`, `network.ts`, `apps.ts`, `models.ts`, `cloud.ts` and `aura.ts` each draw one panel.
-- `generating.ts` draws the now generating card in the aura panel, under a plasma band of at most ten rows: the busiest model, who it works for, its speed, its recent speeds and how full its context is; a model whose stats are locked shows its GPU share instead, and with nothing generating, the last run.
+- `generating.ts` draws the now generating card in the aura panel, under the plasma: the busiest model, who it works for, its speed, its recent speeds and how full its context is; a model whose stats are locked shows its GPU share instead, and with nothing generating, the last run.
 - `trouble.ts` draws the warning banner, `header.ts` the top line and `footer.ts` the key hints.
 - `facts.ts` works out the facts the aura panel shows, three about the models to each bit of trivia, and `keys.ts` handles keys.
 

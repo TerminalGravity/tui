@@ -1,0 +1,14 @@
+/Users/demo/.cache/huggingface/hub/models--mlx-community--Qwen4-35B-A3B-oQ4e-mtp
+/Users/demo/.cache/huggingface/hub/models--mlx-community--Qwen4-35B-A3B-oQ4e-mtp/blobs
+/Users/demo/.cache/huggingface/hub/models--mlx-community--Qwen4-35B-A3B-oQ4e-mtp/snapshots
+/Users/demo/.cache/huggingface/hub/models--unsloth--bge-small-en-v1.5-GGUF
+/Users/demo/.cache/huggingface/hub/models--unsloth--bge-small-en-v1.5-GGUF/blobs
+/Users/demo/.cache/huggingface/hub/models--unsloth--bge-small-en-v1.5-GGUF/snapshots
+/Users/demo/.cache/huggingface/hub/models--mlx-community--GLM-5-Air-106B-A12B-6bit
+/Users/demo/.cache/huggingface/hub/models--mlx-community--GLM-5-Air-106B-A12B-6bit/blobs
+/Users/demo/.cache/huggingface/hub/models--mlx-community--GLM-5-Air-106B-A12B-6bit/snapshots
+/Users/demo/.cache/huggingface/hub/models--Systran--faster-whisper-small.en
+/Users/demo/.cache/huggingface/hub/models--Systran--faster-whisper-small.en/blobs
+/Users/demo/.cache/huggingface/hub/models--Systran--faster-whisper-small.en/snapshots
+/Users/demo/.cache/huggingface/hub/models--hexgrad--Kokoro-82M
+/Users/demo/.cache/huggingface/hub/models--hexgrad--Kokoro-82M/blobs

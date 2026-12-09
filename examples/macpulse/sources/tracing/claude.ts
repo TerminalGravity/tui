@@ -2,6 +2,7 @@ import { now } from "../../core/clock.ts"
 import { compactDuration } from "../../core/format.ts"
 import { listFolder, run, runSecret } from "../../core/io.ts"
 import { mac } from "../../core/state.ts"
+import { noteUsage, pruneUsage } from "./claude-usage.ts"
 
 // What each Claude Code session is doing, from the end of its transcript: Claude Code appends one
 // JSON record a line to ~/.claude/projects/<folder>/<session id>.jsonl. Only metadata is taken, with
@@ -432,6 +433,7 @@ async function sampleClaude(cwds: Map<number, string>) {
     }
   })
   const paths = [...new Set([...claudeSessions.values()].map((one) => one.path).filter(Boolean))]
+  pruneUsage(new Set(paths))
   if (!paths.length) {
     return
   }
@@ -458,9 +460,11 @@ async function sampleClaude(cwds: Map<number, string>) {
         read.set(key, once)
         return once
       }
-      if (!readTranscript(session, await tail(TAIL))) {
+      const end = await tail(TAIL)
+      if (!readTranscript(session, end)) {
         readTranscript(session, await tail(LONG_TAIL))
       }
+      await noteUsage(session.path, end)
       // A title may be written far from the end: the whole file is searched for one, once.
       if (first && !session.title) {
         session.title = titleOf(

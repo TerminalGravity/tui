@@ -1,0 +1,9 @@
+    0  03:00:00   3.0     20480 kernel_task
+    1  03:00:00   0.2     14000 /sbin/launchd
+  400  03:00:00   2.0    900000 /Applications/Termy.app/Contents/MacOS/Termy
+ 6100     00:01   4.0     80000 node examples/macpulse.ts
+  500  02:00:00   3.0  10171187 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+  520  02:00:00   1.0   4508877 /Applications/Slack.app/Contents/MacOS/Slack
+  540  02:00:00   0.1    300000 /System/Applications/Notes.app/Contents/MacOS/Notes
+  800  03:00:00   0.5     90000 /Applications/oMLX.app/Contents/MacOS/oMLX
+  801  02:00:00   1.0   9000000 omlx-server

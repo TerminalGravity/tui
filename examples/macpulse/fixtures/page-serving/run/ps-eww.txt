@@ -1,0 +1,4 @@
+ 5210 node /Users/demo/tui/node_modules/.bin/vite --host 0.0.0.0 --port 5173 CLAUDECODE=1 CLAUDE_CODE_MESSAGING_SOCKET=/tmp/claude-5200.sock OPENAI_API_KEY=sk-never-kept
+ 5300 /opt/homebrew/bin/python3 -m http.server 8000 TERM=xterm
+ 5400 /Users/demo/bin/webhook-relay HOME=/Users/demo
+ 5500 /opt/homebrew/opt/redis/bin/redis-server PATH=/usr/bin

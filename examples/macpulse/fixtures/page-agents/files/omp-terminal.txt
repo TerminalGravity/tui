@@ -1,0 +1,2 @@
+/Users/sky/code/harness
+/Users/sky/.omp/agent/sessions/-code-harness/2026-06-11T13-20-00-000Z_01mock.jsonl

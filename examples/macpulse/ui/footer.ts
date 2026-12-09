@@ -75,7 +75,7 @@ function drawFooter(frame: Frame, rect: Rect) {
     ...pages.map((page): [string, string] => [page.key, page.name]),
     ["9", "aura"],
   ]
-  const wide = rect.columns >= 150 || all.length <= 4
+  const wide = rect.columns >= 200 || all.length <= 4
   const list = wide ? all : all.filter(([, name]) => name === ui.view)
   for (const [key, name] of list) {
     const on = name === ui.view

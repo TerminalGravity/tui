@@ -1,0 +1,4 @@
+web	Up 2 hours (healthy)
+worker	Up 10 seconds
+db	Exited (0) 4 seconds ago
+redis	Up 20 seconds

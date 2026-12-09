@@ -1,0 +1,4 @@
+"message":{"model":"claude-opus-4-1-20250805","id":"msg_b1"
+"usage":{"input_tokens":20,"cache_creation_input_tokens":30000,"cache_read_input_tokens":1500000,"output_tokens":64000
+"message":{"model":"claude-opus-4-1-20250805","id":"msg_b2"
+"usage":{"input_tokens":3,"cache_creation_input_tokens":400,"cache_read_input_tokens":210000,"output_tokens":950

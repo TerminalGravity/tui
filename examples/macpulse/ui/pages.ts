@@ -1,4 +1,9 @@
 import { type Page, pages } from "./page.ts"
+import { agentsPage } from "./page-agents.ts"
+import { eventsPage, eventsView } from "./page-events.ts"
+import { modelsPage, modelsTyping } from "./page-models.ts"
+import { serving, servingPage } from "./page-serving.ts"
+import { timePage } from "./page-time.ts"
 
 // The pages beyond work, who, machine and aura, registered in the order of their keys.
 
@@ -12,6 +17,9 @@ function register(...list: Page[]) {
   pages.sort((a, b) => a.key.localeCompare(b.key))
 }
 
-register()
+modelsPage.typing = modelsTyping
+eventsPage.typing = () => eventsView.typing
+servingPage.typing = () => serving.typing
+register(timePage, agentsPage, modelsPage, servingPage, eventsPage)
 
 export { register }

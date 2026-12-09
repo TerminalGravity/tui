@@ -131,6 +131,11 @@ const keys = (key: Key) => {
   if (answer(key)) {
     return true
   }
+  // A page taking typed text gets every key first, so a filter can hold q, ? or a digit.
+  const typed = pageOf(ui.view)
+  if (typed?.typing?.() && !ui.help && typed.keys(key)) {
+    return true
+  }
   if (ui.help) {
     if (matchesShortcut(key, "q")) {
       process.exit(0)

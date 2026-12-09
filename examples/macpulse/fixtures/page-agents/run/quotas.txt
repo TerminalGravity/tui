@@ -1,0 +1,4 @@
+anthropic|Claude 5 Hour|5 Hour|0.62|ok|1781190720000
+anthropic|Claude 7 Day|7 Day|0.83|ok|1781370000000
+anthropic|Claude 7 Day (Fable)|7 Day|0.0|ok|1781370000000
+openai-codex|7 days|7 days|0.97|limited|1781204400000

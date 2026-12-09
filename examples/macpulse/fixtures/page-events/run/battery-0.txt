@@ -1,0 +1,13 @@
++-o AppleSmartBattery  <class AppleSmartBattery, id 0x100000def, registered, matched, active, busy 0 (0 ms), retain 7>
+    {
+      "TimeRemaining" = 0
+      "AdapterDetails" = {"Watts"=96,"Name"="96W USB-C Power Adapter","Voltage"=20000}
+      "ExternalConnected" = Yes
+      "InstantAmperage" = 1480
+      "Voltage" = 12810
+      "CurrentCapacity" = 82
+      "MaxCapacity" = 100
+      "IsCharging" = Yes
+      "CycleCount" = 143
+      "BatteryData" = {"DesignCapacity"=6249,"AppleRawMaxCapacity"=6102,"FullChargeCapacity"=6080}
+    }

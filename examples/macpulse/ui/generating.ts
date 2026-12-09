@@ -55,7 +55,6 @@ const TITLES: Record<string, [string, string]> = {
   idle: ["NOTHING GENERATING", "IDLE"],
   none: ["NOTHING GENERATING", "IDLE"],
 }
-const pulsing: StyleInput = { fg: GREEN, bold: true }
 const area = { x: 0, y: 0, columns: 0, rows: 0 }
 const budget = { used: 0, room: 0 }
 
@@ -296,9 +295,9 @@ function drawGenerating(frame: Frame, rect: Rect) {
   const live = card.kind !== "idle" && card.kind !== "none"
   if (rows.header) {
     const pulse = 0.5 + 0.5 * Math.sin(frame.time / 180)
-    pulsing.fg =
+    const fg =
       card.kind === "reading" ? AMBER : live ? hexColor(pulse * 0.4, 0.5 + pulse * 0.5, 0.4) : FAINT
-    const x = text(frame, rect.x, y, live ? "▶ " : "◦ ", pulsing, rect)
+    const x = text(frame, rect.x, y, live ? "▶ " : "◦ ", { fg, bold: true }, rect)
     const fits = rect.columns - 2 - (card.more ? card.more.length + 1 : 0)
     const [title, brief] = TITLES[card.kind] ?? ["", ""]
     text(frame, x, y, title.length <= fits ? title : brief, live ? NAME : DIM, rect)

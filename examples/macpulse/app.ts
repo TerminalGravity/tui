@@ -5,6 +5,7 @@ import { run } from "./core/io.ts"
 import { advance, every } from "./core/scheduler.ts"
 import { sampleCloud, SHOW_CLOUD } from "./sources/cloud.ts"
 import { sampleDocker } from "./sources/docker.ts"
+import { noteEvents } from "./sources/events.ts"
 import { sampleModels } from "./sources/models/discover.ts"
 import { sampleProcesses } from "./sources/processes.ts"
 import { saveSpeeds } from "./sources/speed.ts"
@@ -66,6 +67,7 @@ function start() {
   if (SHOW_CLOUD) {
     every(2000, sampleCloud)
   }
+  every(1000, noteEvents)
   // Last, since every() runs its task straight away and trouble reads what the others sampled.
   every(1000, checkTrouble)
 }

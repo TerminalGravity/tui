@@ -1,0 +1,16 @@
+ 4242       00:10   5.0    120000 node examples/macpulse.ts
+ 5100    02:10:00  35.0    620000 claude
+ 5111       40:00  70.0    410000 node /Users/sky/code/widgets/node_modules/.bin/vite
+ 5200    01:30:00   0.5    380000 claude --continue
+ 5300       55:00   9.0    450000 claude
+ 5311       02:00  24.0    150000 /opt/homebrew/bin/cargo test
+ 5400    05:00:00   0.2    240000 claude
+ 5500       20:00   4.0    210000 codex
+ 5600       45:00  12.0    300000 omp
+ 6000  1-02:00:00   0.2    150000 /Users/sky/.local/bin/claude daemon run --origin transient
+ 6010    03:00:00   0.0     70000 claude bg-pty-host --bg-pty-host /tmp/cc-daemon-501/f00d/spare/a1.pty.sock 200 50
+ 6011    03:00:00   0.1    300000 claude bg-spare --bg-spare /tmp/cc-daemon-501/f00d/spare/a1.claim.sock
+ 6020    01:00:00   0.0     70000 /Users/sky/.local/share/claude/ClaudeCode.app/Contents/MacOS/claude --bg-pty-host /tmp/cc-daemon-501/f00d/pty/b2.sock 216 56
+ 6021    01:00:00   6.0    430000 /Users/sky/.local/share/claude/versions/9.1.0 --bg
+ 6030    02:00:00   0.0     70000 claude bg-pty-host --bg-pty-host /tmp/cc-daemon-501/f00d/spare/c3.pty.sock 200 50
+ 6031    02:00:00   2.0    360000 claude bg-spare --bg-spare /tmp/cc-daemon-501/f00d/spare/c3.claim.sock

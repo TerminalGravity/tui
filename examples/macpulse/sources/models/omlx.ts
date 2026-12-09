@@ -217,4 +217,4 @@ const omlxAdapter: EngineAdapter = {
   unload: { label: "Unload", note: () => "oMLX frees it", run: omlxUnload },
 }
 
-export { omlx, omlxAdapter, sampleOmlx }
+export { omlx, omlxAdapter, omlxApiKey, omlxEndpoint, omlxGet, omlxSettings, sampleOmlx }

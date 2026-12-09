@@ -1,0 +1,34 @@
+    0  1-02:03:04   9.0     20480 kernel_task
+    1  1-02:03:04   0.3     14000 /sbin/launchd
+  310  1-02:03:04   1.1    120000 /usr/libexec/logd
+  322  1-02:03:04   0.0     22000 /usr/libexec/trustd
+  330  1-02:03:04   0.1     30000 /usr/sbin/cfprefsd
+  341  1-02:03:04   0.0     18000 /usr/libexec/sandboxd
+  355  1-02:03:04   0.2     41000 /System/Library/CoreServices/powerd.bundle/powerd
+  401  1-02:03:04   6.5    520000 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  420  1-02:03:04   0.4    210000 /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder
+ 1500  1-02:03:04   2.4    310000 /Applications/Docker.app/Contents/MacOS/com.docker.backend run
+ 1510  1-02:03:04   0.6     82000 /Applications/Docker.app/Contents/MacOS/com.docker.virtualization
+ 1520  1-02:03:04  38.0   4300000 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine
+ 1800  3-04:00:01   0.2     61000 /Applications/Ollama.app/Contents/Resources/ollama serve
+ 1850       11:52   0.1   2450000 /Applications/Ollama.app/Contents/Resources/ollama runner --ollama-engine --model /Users/demo/.ollama/models/blobs/sha256-0d0e1f --port 54321
+ 2100    02:15:10   4.2    880000 /Users/demo/.unsloth/studio/venv/bin/python3 /Users/demo/.unsloth/studio/venv/bin/unsloth studio -H 127.0.0.1 -p 8888
+ 2201    02:14:33 386.0  18350000 /Users/demo/.unsloth/llama.cpp/build/bin/llama-server --model /Users/demo/.unsloth/models/demo-coder-14b-Q4_K_M.gguf --alias demo-coder-14b-Q4_K_M --host 127.0.0.1 --port 8081 --ctx-size 32768 --parallel 2 --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0 --api-key-file /Users/demo/.unsloth/studio/run/llama.key
+ 3000  1-02:03:04   3.1    460000 /Applications/Bench Runner.app/Contents/MacOS/Bench Runner
+ 3010  1-02:03:04   0.1     31000 /usr/local/bin/docker run --rm --name eval-batch -e API_BASE=http://host.docker.internal:8888/v1 bench/runner:latest
+ 3011  1-02:03:04   0.1     30500 /usr/local/bin/docker run --rm --name eval-slow -e API_BASE=http://host.docker.internal:8889/v1 bench/runner:latest
+ 3200  1-02:03:04  14.0    690000 /Applications/Northwind Browser.app/Contents/MacOS/Northwind Browser
+ 3210  1-02:03:04  22.0   1650000 /Applications/Northwind Browser.app/Contents/Frameworks/Northwind Browser Helper (Renderer).app/Contents/MacOS/Northwind Browser Helper (Renderer)
+ 3211  1-02:03:04   8.0   1120000 /Applications/Northwind Browser.app/Contents/Frameworks/Northwind Browser Helper (GPU).app/Contents/MacOS/Northwind Browser Helper (GPU)
+ 3300  1-02:03:04   1.8    380000 /Applications/Tern Notes.app/Contents/MacOS/Tern Notes
+ 4000  1-02:03:04   1.0    190000 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+ 4100  1-02:03:04   0.0      6000 -zsh
+  430  1-02:03:04   0.3     52000 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter
+  440  1-02:03:04   0.1     21000 /usr/libexec/rapportd
+ 5200    03:10:00   2.0    310000 /Users/demo/.local/share/claude/versions/2.1.0 --model opus
+ 5210    01:05:00   1.5    160000 node /Users/demo/tui/node_modules/.bin/vite --host 0.0.0.0 --port 5173
+ 5300       42:00   0.1     24000 /opt/homebrew/bin/python3 -m http.server 8000 --bind 192.168.1.20
+ 5400  2-01:00:00   0.2     18000 /Users/demo/bin/webhook-relay --listen 100.101.102.103:9443 --api-key sk-demo-0123456789abcdef --token=ghp_demo0123456789abcdefXYZ --password hunter2 -H Authorization: Bearer opaque-demo-value DATABASE_URL=postgres://relay:pa55word@db.local/relay SECRET_KEY=shh --callback https://hooks.example.com/in?id=7&token=abc123 ‮evil[31m
+ 5500  5-00:00:00   0.3     12000 /opt/homebrew/opt/redis/bin/redis-server *:6379
+ 4242  1-02:03:04   5.5    125000 node examples/macpulse.ts
+ 4300  1-02:03:04   0.0      2100 ps

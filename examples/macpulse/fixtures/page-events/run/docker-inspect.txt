@@ -1,0 +1,4 @@
+/web	0	0	30s	8080>80/tcp 
+/worker	3			
+/db	0	0	30s	5432>5432/tcp 
+/redis	0			6379>6379/tcp 

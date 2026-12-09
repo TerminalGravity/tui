@@ -1,0 +1,4 @@
+web	Up 2 hours (unhealthy)
+worker	Restarting (1) 3 seconds ago
+db	Up 2 hours (healthy)
+redis	Up 5 seconds

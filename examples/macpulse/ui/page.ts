@@ -24,6 +24,8 @@ interface Page {
   footer: () => [string, string][]
   /** The page's keys for the help, like ["↑↓", "pick a session"]. */
   help: [string, string][]
+  /** Whether it's taking typed text, like a filter: then every key is its, even q and 1 to 9. */
+  typing?: () => boolean
 }
 
 /** Every page beyond work, who, machine and aura, in the order of their keys. */

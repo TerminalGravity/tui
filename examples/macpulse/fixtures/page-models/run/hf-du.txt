@@ -1,0 +1,4 @@
+35000000	/Users/demo/.cache/huggingface/hub/models--mlx-community--Qwen4-35B-A3B-oQ4e-mtp/snapshots
+66000	/Users/demo/.cache/huggingface/hub/models--unsloth--bge-small-en-v1.5-GGUF/snapshots
+92274688	/Users/demo/.cache/huggingface/hub/models--mlx-community--GLM-5-Air-106B-A12B-6bit/snapshots
+474716	/Users/demo/.cache/huggingface/hub/models--Systran--faster-whisper-small.en/snapshots

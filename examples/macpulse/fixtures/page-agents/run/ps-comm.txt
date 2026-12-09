@@ -1,0 +1,34 @@
+    0     0   4.0   0:01.00     20480 kernel_task
+    1     0   0.2   0:01.00     14000 /sbin/launchd
+  401     1   3.5   0:01.00    420000 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 3300     1   1.5   0:01.00    350000 /Applications/Plume Notes.app/Contents/MacOS/Plume Notes
+ 4000     1   1.0   0:01.00    190000 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+ 4100  4000   0.0   0:01.00      6000 -zsh
+ 4110  4000   0.0   0:01.00      6000 -zsh
+ 4120  4000   0.0   0:01.00      6000 -zsh
+ 4130  4000   0.0   0:01.00      6000 -zsh
+ 4140  4000   0.0   0:01.00      6000 -zsh
+ 4150  4000   0.0   0:01.00      6000 -zsh
+ 4160  4000   0.0   0:01.00      6000 -zsh
+ 4242  4100   5.0   0:01.00    120000 node
+ 5100  4110  35.0   0:01.00    620000 claude
+ 5110  5100   0.0   0:01.00      4000 /bin/zsh
+ 5111  5110  70.0   0:01.00    410000 node
+ 5112  5100   0.0   0:01.00     12000 /Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python
+ 5113  5110   3.0   0:01.00    260000 /Applications/Lumen Browser.app/Contents/MacOS/Lumen Browser
+ 5200  4120   0.5   0:01.00    380000 claude
+ 5300  4130   9.0   0:01.00    450000 claude
+ 5310  5300   0.0   0:01.00      4000 /bin/zsh
+ 5311  5310  24.0   0:01.00    150000 /opt/homebrew/bin/cargo
+ 5400  4140   0.2   0:01.00    240000 claude
+ 5500  4150   4.0   0:01.00    210000 codex
+ 5600  4160  12.0   0:01.00    300000 omp
+ 6000     1   0.2   0:01.00    150000 /Users/sky/.local/bin/claude
+ 6010  6000   0.0   0:01.00     70000 claude bg-pty-host
+ 6011  6010   0.1   0:01.00    300000 claude bg-spare
+ 6020  6000   0.0   0:01.00     70000 /Users/sky/.local/share/claude/ClaudeCode.app/Contents/MacOS/claude
+ 6021  6020   6.0   0:01.00    430000 /Users/sky/.local/share/claude/versions/9.1.0
+ 6022  6021   0.0   0:01.00      2000 caffeinate
+ 6030  6000   0.0   0:01.00     70000 claude bg-pty-host
+ 6031  6030   2.0   0:01.00    360000 claude bg-spare
+ 7000     1   0.3   0:01.00      8000 /usr/sbin/cfprefsd

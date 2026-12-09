@@ -1,0 +1,13 @@
+    0  03:00:00   3.0     20480 kernel_task
+    1  03:00:00   0.2     14000 /sbin/launchd
+  400  03:00:00   2.0    900000 /Applications/Termy.app/Contents/MacOS/Termy
+ 6100     00:01   4.0     80000 node examples/macpulse.ts
+  450   1:02:00   6.0    500000 omp
+  451     20:00   0.5    100000 /Users/demo/.local/bin/omp __omp_worker_daemon
+  460     36:00   5.0    420000 omp
+  800  03:00:00   0.5     90000 /Applications/oMLX.app/Contents/MacOS/oMLX
+  801  02:00:00   1.0   9000000 omlx-server
+  900  01:00:00   0.2     60000 /Applications/Unsloth.app/Contents/MacOS/unsloth-studio
+  901  01:00:00   0.5    300000 /Users/demo/.unsloth/studio/unsloth_studio/bin/python /Users/demo/.unsloth/studio/unsloth_studio/bin/unsloth studio --api-only -H 127.0.0.1 -p 8888
+  902     30:00   2.0   7000000 /Users/demo/.unsloth/studio/unsloth_studio/bin/python -c from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=9, pipe_handle=11) --multiprocessing-fork
+  903  01:00:00   0.0     10000 /Users/demo/.unsloth/studio/unsloth_studio/bin/python -c from multiprocessing.resource_tracker import main;main(7)

@@ -1,0 +1,3 @@
+web	Up 2 hours (healthy)
+worker	Up 2 hours
+db	Up 2 hours (healthy)

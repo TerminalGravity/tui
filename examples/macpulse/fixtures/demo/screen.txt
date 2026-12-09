@@ -54,5 +54,5 @@
   '╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯',
   'CPU 47% ▄▄▄▄▄▄  GPU 85% ▆▆▇▇▇▇  mem 44/64 GB  81° fans 40%  ↓2.4M/s ↑310K/s  669.6 GB free',
   'load 7.8 6.4 6.0  pressure normal  swap 2.1 GB  gpu wired 28.0 GB  throttling  battery 82% charging',
-  '  1 work   2 who   3 machine   9 aura    ? help   tab focus   p pause   q quit   x dismiss                                                                            ↑↓ model   ⏎ replies   u unload'
+  '  1 work   2 who   3 machine   4 time   5 agents   6 models   7 serving   8 events   9 aura    ? help   tab focus   p pause   q quit   x dismiss                      ↑↓ model   ⏎ replies   u unload'
 ]

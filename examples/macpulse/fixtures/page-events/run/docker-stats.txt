@@ -1,0 +1,4 @@
+web	0.5%	120MiB / 7.6GiB
+worker	1.0%	80MiB / 7.6GiB
+db	0.3%	200MiB / 7.6GiB
+redis	0.2%	10MiB / 7.6GiB
