@@ -33,7 +33,9 @@
     "sysctl -n vm.swapusage": "run/swapusage.txt",
     "sysctl -n kern.memorystatus_vm_pressure_level": "run/pressure.txt",
     "ps -Ao pid=,ppid=,pcpu=,time=,rss=,comm=": "run/ps-comm.txt",
-    "docker ps -a --format {{.Names}}\t{{.Status}}": "run/docker-ps-status.txt"
+    "docker ps -a --format {{.Names}}\t{{.Status}}": "run/docker-ps-status.txt",
+    "docker inspect --format {{.Name}} {{.RestartCount}} {{if…c4ecf8da notes-db web worker queue": "run/docker-inspect.txt",
+    "docker stats --no-stream --format {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}": "run/docker-stats.txt"
   },
   "stream": {
     "top -l 0 -s 3 -stats pid,mem,power": "stream/top.txt"

@@ -4,6 +4,7 @@ import { NO_RECT, ui } from "../core/ui.ts"
 import { SHOW_CLOUD } from "../sources/cloud.ts"
 import { showTrouble } from "../sources/trouble.ts"
 import { drawProcesses, drawWhoDetails, whoLayout } from "./apps.ts"
+import { attentionRows, drawAttention } from "./attention.ts"
 import { drawCloud } from "./cloud.ts"
 import { drawCpu } from "./cpu.ts"
 import { drawFooter } from "./footer.ts"
@@ -114,10 +115,13 @@ function view(frame: Frame) {
   // for what happened last when there's none.
   const told = ui.view === "work" || ui.view === "who"
   const now = told ? (rows >= 40 && storyOf() ? 3 : rows >= 26 ? 2 : 1) : 0
-  const [header, banner, band, , body, footer] = split(frame.rect, "rows", [
+  // What needs a look, on one line under the story, on every page about work.
+  const alert = told ? attentionRows() : 0
+  const [header, banner, band, notice, , body, footer] = split(frame.rect, "rows", [
     1,
     warning ? 2 : 0,
     now,
+    alert,
     now && rows >= 30 ? 1 : 0,
     -1,
     1,
@@ -130,6 +134,9 @@ function view(frame: Frame) {
   }
   if (band && now) {
     drawNow(frame, band)
+  }
+  if (notice && alert) {
+    drawAttention(frame, { ...notice, x: notice.x + 2, columns: notice.columns - 2 })
   }
   if (body) {
     if (ui.view === "machine") {

@@ -1,0 +1,20 @@
+{
+  "clock": "2026-12-09T12:00:00Z",
+  "utcOffset": 0,
+  "pid": 4242,
+  "host": {
+    "hostname": "trust-mac.local",
+    "home": "/Users/demo",
+    "chip": "Apple M5 Max",
+    "memory": 137438953472,
+    "uptime": 263000
+  },
+  "run": {
+    "ioreg -r -d 1 -c IOAccelerator": [
+      "run/accel-busy.txt",
+      "run/accel-failed.txt",
+      "run/accel-zero.txt"
+    ],
+    "ioreg -rn AppleSmartBattery": ["run/battery-load.txt", "run/battery-unplugged.txt"]
+  }
+}

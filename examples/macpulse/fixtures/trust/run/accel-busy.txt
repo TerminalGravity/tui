@@ -1,0 +1,5 @@
++-o AGXAcceleratorG17X  <class AGXAcceleratorG17X, id 0x100000704, registered, matched, active, busy 0 (0 ms), retain 117>
+    {
+      "gpu-core-count" = 40
+      "PerformanceStatistics" = {"In use system memory (driver)"=0,"Alloc system memory"=70555222016,"Tiler Utilization %"=90,"Renderer Utilization %"=90,"Device Utilization %"=91,"In use system memory"=63649431552}
+    }

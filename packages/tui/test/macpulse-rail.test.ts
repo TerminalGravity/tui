@@ -26,6 +26,7 @@ function busyMac() {
   state.mem.swapUsed = 4 * GB
   state.mem.swapping = 0
   state.pressure = 1
+  state.watts = 76
   state.battery = {
     ...state.battery,
     present: true,
@@ -79,9 +80,9 @@ test("a tall rail shows all six sections", () => {
   assert.ok(has(lines, "CPU 19%  load 6.4"))
   assert.ok(has(lines, "GPU 93%  wired 62 GB"))
   assert.ok(has(lines, "MEM 96/128 GB  pressure normal  swap 4.0 GB"))
-  assert.ok(has(lines, "PWR 76 W in  AC 140 W  100% on AC"))
+  assert.ok(has(lines, "PWR 76 W  100% on AC"))
   assert.ok(has(lines, "TEMP chip 76°  fans 80%"))
-  assert.ok(has(lines, "NET ↓46K ↑69K  disk 1 TB free"))
+  assert.ok(has(lines, "NET ↓46K/s ↑69K/s  disk 1 TB free"))
 })
 
 test("a short rail keeps CPU, GPU and memory and drops the rest", () => {
@@ -120,12 +121,13 @@ test("a narrow vitals strip drops whole items from the right", () => {
   assert.ok(!line.includes("free"))
   assert.ok(!line.includes("↓"))
   // The last item shown is whole: nothing ends in a cut-off word.
-  assert.match(line, /(swap 4G|fans 80%|\d+W)$/)
+  assert.match(line, /(fans 80%|\d+ W)$/)
 })
 
-test("the second vitals row carries the cores and the load", () => {
+test("the second vitals row carries the load, not the cores", () => {
   const lines = vitals(120, 2).screen()
   assert.ok((lines[1] ?? "").includes("load 6.4 5.2 4.8"))
+  assert.ok(!(lines[1] ?? "").includes("cores"))
 })
 
 test("busy is not a warning: 99% CPU and GPU are not drawn red", () => {

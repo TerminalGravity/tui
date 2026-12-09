@@ -1,0 +1,2 @@
+notes-db	0.42%	212.5MiB / 7.75GiB
+web	3.10%	148MiB / 7.75GiB

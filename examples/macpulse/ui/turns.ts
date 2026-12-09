@@ -17,9 +17,13 @@ import { omlx } from "../sources/models/omlx.ts"
 import { gpuOf, statusOf } from "../sources/models/status.ts"
 import { activity } from "../sources/tracing/activity.ts"
 import {
+  type After,
+  afterOf,
   type AgentWork,
+  beginOf,
   type Compaction,
   sinceLast,
+  triggerOf,
   type Turn,
   turnRate,
   workOf,
@@ -28,10 +32,11 @@ import {
 } from "../sources/tracing/turns.ts"
 
 // The work a model is doing for an agent. The Now band, under the header, tells it as a story:
-// who asks, which model answers, how full the conversation is and how often it was squeezed,
-// and what the server is doing. The models panel draws each reply on a timeline, a lane per
-// session: reading the prompt, then writing, with the gaps between replies the agent's own time,
-// running tools. The timeline zooms, and a reply can be picked with the arrows or the mouse.
+// who asks, which model answers, how full the conversation is against where it gets compacted,
+// and what the server is doing. The models panel draws the session as a trace: the context over
+// two rows, then a lane per session of reading the prompt, writing, the tools the agent ran, and
+// the rest, waiting on the agent or on the person. The trace zooms, and a reply can be picked with
+// the arrows or the mouse.
 
 /** How long a story stays up after the last reply. */
 const STORY_SECONDS = 15 * 60
@@ -57,6 +62,129 @@ function liveSince(model: LocalModel) {
     }
   }
   return now()
+}
+
+/** How long a busy model can go without a sign of progress before it's called stalled. */
+const STALL_MS = 45_000
+/** Under this share of the GPU, a model's processes aren't computing anything. */
+const QUIET_GPU = 0.05
+
+/** A request a model is working on now: since when, for how long, and whether it looks stuck. */
+interface Live {
+  since: number
+  ms: number
+  stalled: boolean
+  reading: boolean
+}
+
+/**
+ * The request a model is working on for a session now, or undefined when it's idle.
+ *
+ * oMLX tells a request's tokens only once it has finished, so while one runs nothing says how far
+ * it has got. What can be seen is that a request is open (oMLX's active requests, the engine's own
+ * status), when it began (the session's last reply, tool result or message, unless macpulse saw
+ * the model go busy a minute or more after those), and the GPU share of the model's processes.
+ * Open past 45 s, or twice the session's longest recent reply if that's longer, with the GPU under
+ * 5%, it's silent, and called "stalled?": a question, since a stall can't be told for certain.
+ */
+function liveOf(model: LocalModel, work: AgentWork | undefined) {
+  if (!isLive(model)) {
+    return undefined
+  }
+  const seen = liveSince(model)
+  let latest = 0
+  let longest = 0
+  for (const turn of work?.turns ?? []) {
+    latest = Math.max(latest, turn.end)
+    longest = Math.max(longest, turn.ms)
+  }
+  for (const run of work?.tools ?? []) {
+    latest = Math.max(latest, run.end)
+  }
+  for (const at of work?.asks ?? []) {
+    latest = Math.max(latest, at)
+  }
+  const since = latest > seen || (latest && seen - latest < 60_000) ? latest : seen
+  const ms = Math.max(0, now() - since)
+  const live: Live = {
+    since,
+    ms,
+    stalled: gpuOf(model) < QUIET_GPU && ms >= Math.max(STALL_MS, 2 * longest),
+    reading: statusOf(model)[0] === "reading prompt",
+  }
+  return live
+}
+
+/** A tool the session started after its last reply that hasn't come back yet. */
+function runningTool(work: AgentWork) {
+  const last = work.turns[work.turns.length - 1]
+  for (let at = work.tools.length - 1; at >= 0; at--) {
+    const run = work.tools[at]
+    if (run && !run.end && (!last || run.start >= last.end - 1000)) {
+      return run
+    }
+  }
+  return undefined
+}
+
+/** "<0.1s", "0.3s", "14s", "61s", "2m 05s": a short time, as the table and the trace give it. */
+function took(ms: number) {
+  const seconds = Math.max(0, ms / 1000)
+  if (seconds < 0.1) {
+    return "<0.1s"
+  }
+  if (seconds < 1) {
+    return `${seconds.toFixed(1)}s`
+  }
+  if (seconds < 120) {
+    return `${Math.round(seconds)}s`
+  }
+  return seconds < 3600
+    ? `${Math.floor(seconds / 60)}m ${pad(Math.floor(seconds % 60))}s`
+    : compactDuration(seconds)
+}
+
+/** The tools after a reply by name, "bash", "read ×2", in the order they first ran. */
+function toolNames(after: After) {
+  const names: string[] = []
+  const counts: number[] = []
+  for (const run of after.tools) {
+    const at = names.indexOf(run.name)
+    if (at >= 0) {
+      counts[at] = (counts[at] ?? 1) + 1
+    } else {
+      names.push(run.name)
+      counts.push(1)
+    }
+  }
+  return names.map((name, at) => ((counts[at] ?? 1) > 1 ? `${name} ×${counts[at]}` : name))
+}
+
+/** What came after a reply, in a table cell: "bash 14s", "read ×2 0.3s", "todo +3 1s", "done". */
+function thenOf(turn: Turn, after: After) {
+  let then: { text: string; color: Color } = { text: "stopped", color: RED }
+  if (!turn.ms) {
+    return then
+  }
+  if (after.tools.length) {
+    // One tool by name, "read ×2" for one run more than once, else the first and how many more.
+    const names = toolNames(after)
+    const first = after.tools[0]?.name ?? ""
+    then = {
+      text: `${names.length > 1 ? `${first} +${after.tools.length - 1}` : (names[0] ?? "")} ${took(after.toolMs)}${after.error ? " ✗" : ""}`,
+      color: after.error ? RED : TEAL,
+    }
+    return then
+  }
+  then =
+    turn.stop === "toolUse"
+      ? { text: "tool", color: TEAL }
+      : turn.stop === "stop"
+        ? { text: "done", color: MUTED }
+        : turn.stop === "aborted"
+          ? { text: "stopped", color: AMBER }
+          : { text: turn.stop, color: MUTED }
+  return then
 }
 
 /** The latest reply that got as far as reading its prompt; a stopped one counts nothing. */
@@ -214,20 +342,33 @@ function drawNow(frame: Frame, rect: Rect) {
 
   const last = work.turns[work.turns.length - 1]
   const since = story.since
-  const phase = live
-    ? `generating · ${compactDuration(Math.max(1, (now() - liveSince(model)) / 1000))}`
-    : last?.stop === "toolUse"
-      ? `running a tool · ${compactDuration(since)}`
-      : last?.stop === "aborted"
-        ? `stopped ${compactDuration(since)} ago`
-        : `replied ${compactDuration(since)} ago`
-  const phaseColor = live
-    ? GREEN
-    : last?.stop === "toolUse"
-      ? TEAL
-      : last?.stop === "aborted"
-        ? AMBER
-        : MUTED
+  const request = live ? liveOf(model, work) : undefined
+  const running = runningTool(work)
+  const lastTool = work.tools[work.tools.length - 1]
+  const toolDone =
+    last?.stop === "toolUse" && lastTool && lastTool.end && lastTool.start >= last.end - 1000
+  const phase = request?.stalled
+    ? `stalled? silent ${took(request.ms)}`
+    : request
+      ? `generating · ${compactDuration(Math.max(1, request.ms / 1000))}`
+      : running
+        ? `running ${running.name} · ${compactDuration(Math.max(1, (now() - running.start) / 1000))}`
+        : toolDone
+          ? `${lastTool.name} done ${compactDuration(Math.max(1, (now() - lastTool.end) / 1000))} ago`
+          : last?.stop === "toolUse"
+            ? `running a tool · ${compactDuration(since)}`
+            : last?.stop === "aborted"
+              ? `stopped ${compactDuration(since)} ago`
+              : `replied ${compactDuration(since)} ago`
+  const phaseColor = request?.stalled
+    ? AMBER
+    : request
+      ? GREEN
+      : running || last?.stop === "toolUse"
+        ? TEAL
+        : last?.stop === "aborted"
+          ? AMBER
+          : MUTED
   const right = rect.x + rect.columns - phase.length - 1
   const room = right - 2
   const via = model.owner === model.engine ? model.engine : `${model.engine} via ${model.owner}`
@@ -256,11 +397,15 @@ function drawNow(frame: Frame, rect: Rect) {
     return
   }
 
-  // How full the conversation is, how often it was squeezed, how fast the last reply went.
+  // How full the conversation is against where the agent compacts it, what of every prompt is
+  // fixed, how often it was squeezed, how fast the last reply went.
   x = rect.x + 4
   const context = contextNow(work)
-  if (model.ctx && context) {
-    const ratio = Math.min(1, context / model.ctx)
+  const trigger = triggerOf(work)
+  const limit = trigger || model.ctx
+  const parts: { text: string; color: Color }[] = []
+  if (limit && context) {
+    const ratio = Math.min(1, context / limit)
     const color = gaugeColor(ratio)
     x = text(frame, x, y + 1, "ctx ", { fg: MUTED }, rect)
     const filled = Math.round(ratio * 10)
@@ -274,10 +419,19 @@ function drawNow(frame: Frame, rect: Rect) {
         rect,
       )
     }
-    x = text(frame, x, y + 1, ` ${short(context)} of ${tokens(model.ctx)}`, { fg: color }, rect)
+    const head = trigger
+      ? ` ${short(context)} of ~${short(trigger)} before compaction`
+      : ` ${short(context)} of ${tokens(model.ctx)} window`
+    x = text(frame, x, y + 1, truncate(head, rect.x + rect.columns - x), { fg: color }, rect)
+    const overhead = lastMeasured(work)?.overhead ?? 0
+    if (overhead) {
+      parts.push({ text: `${short(overhead)} fixed (system+tools)`, color: MUTED })
+    }
+    if (trigger && model.ctx) {
+      parts.push({ text: `model allows ${tokens(model.ctx)}`, color: FAINT })
+    }
   }
   const squeeze = work.compactions[work.compactions.length - 1]
-  const parts: { text: string; color: Color }[] = []
   if (work.compacted) {
     const age = work.started ? ` in ${compactDuration((now() - work.started) / 1000)}` : ""
     parts.push({
@@ -459,7 +613,7 @@ function readout(turn: Turn, work: AgentWork) {
     `first token ${(turn.ttft / 1000).toFixed(1)}s`,
     `${short(turn.output)} out${rate ? ` at ${rate.toFixed(0)} tok/s` : ""}`,
     `ctx ${short(turn.context)}`,
-    turn.stop === "toolUse" ? "then a tool" : turn.stop === "stop" ? "done" : turn.stop,
+    turn.stop === "stop" ? "done" : `then ${thenOf(turn, afterOf(work, turn)).text}`,
   ].join(" · ")
 }
 
@@ -478,17 +632,32 @@ function turnAt(work: AgentWork, time: number, cell: number) {
   return best
 }
 
-/** The span's replies in a line: how many, the median first token, the average speed. */
-function summary(work: AgentWork, start: number) {
+/** The span's replies in a line: how many, the median first token, the speed, tool and waiting time. */
+function summary(work: AgentWork, start: number, minutes: number) {
   const recent = work.turns.filter((turn) => turn.end >= start && turn.ms > 0)
   if (!recent.length) {
-    return "no replies in this span · + - zoom out"
+    return `no replies in the last ${spanLabel(minutes)} · + - zoom out`
   }
   const waits = recent.map((turn) => turn.ttft).toSorted((a, b) => a - b)
   const median = waits[Math.floor(waits.length / 2)] ?? 0
   const rates = recent.map(turnRate).filter((rate) => rate > 0)
   const average = rates.length ? rates.reduce((sum, rate) => sum + rate, 0) / rates.length : 0
-  return `${recent.length} repl${recent.length === 1 ? "y" : "ies"} · first token ${(median / 1000).toFixed(1)}s median · ${average.toFixed(0)} tok/s on average`
+  let tools = 0
+  let waiting = 0
+  for (const turn of recent) {
+    const after = afterOf(work, turn)
+    tools += after.toolMs
+    waiting += after.next ? after.gap : 0
+  }
+  return [
+    `${recent.length} repl${recent.length === 1 ? "y" : "ies"} in the last ${spanLabel(minutes)}`,
+    `first token ${(median / 1000).toFixed(1)}s median`,
+    `${average.toFixed(0)} tok/s on average`,
+    tools ? `tools ${took(tools)}` : "",
+    waiting ? `waiting ${took(waiting)}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ")
 }
 
 /** Where the timeline and the table were drawn last frame, for the mouse. */
@@ -506,17 +675,71 @@ const geo = {
   scroll: 0,
 }
 
+/** The context chart's height: two rows of eighths, sixteen levels. */
+const CHART = 2
+/** The compaction trigger's line and label: a dimmer violet. */
+const TRIGGER = "#7a62b3"
+/** Behind a tool's label, so where the tool ran shows under it. */
+const TOOL_BG = "#0f3a35"
+
+// The context chart's columns, reused each frame: the context in each, and whether one was cut.
+const values: number[] = []
+const cuts: boolean[] = []
+
+/** Fills the cells from `from` to `to`, at least one, on a lane. */
+function fillLane(
+  frame: Frame,
+  clip: Rect,
+  lane: Rect,
+  from: number,
+  to: number,
+  glyph: string,
+  color: Color,
+) {
+  const first = Math.max(0, Math.floor(from))
+  const last = Math.min(lane.columns - 1, Math.max(first, Math.ceil(to) - 1))
+  if (to < 0 || first >= lane.columns) {
+    return
+  }
+  for (let column = first; column <= last; column++) {
+    text(frame, lane.x + column, lane.y, glyph, { fg: color }, clip)
+  }
+}
+
+/** A cell filled from the left by one to seven eighths. */
+const EIGHTHS = ["▏", "▎", "▍", "▌", "▋", "▊", "▉"]
+
 /**
- * The model's replies over the chosen span, in up to `rows` rows: a legend; the context of the
- * newest session, as tall as there's room for, with ✂ where it was compacted; a lane per
- * session, each reply ▒ reading then █ writing, × where one was stopped; the time; and the
- * selected or pointed-at reply in words. The span ends now, or around the selected reply when
- * that's further back. Returns the rows it took, 0 with no room or no session.
+ * Writing, from `from` to `to` in columns of a lane: whole cells, and the last to an eighth, as
+ * examples/shared/span.ts places a span's end. Its start keeps to a cell, after the reading.
+ */
+function drawWriting(frame: Frame, clip: Rect, lane: Rect, from: number, to: number, color: Color) {
+  const first = Math.max(0, Math.floor(from))
+  const end = Math.min(lane.columns * 8, Math.max(first * 8 + 1, Math.round(to * 8)))
+  const whole = end >> 3
+  for (let column = first; column < whole; column++) {
+    text(frame, lane.x + column, lane.y, "█", { fg: color }, clip)
+  }
+  const part = end & 7
+  if (part && whole < lane.columns) {
+    text(frame, lane.x + whole, lane.y, EIGHTHS[part - 1] ?? "█", { fg: color }, clip)
+  }
+}
+
+/**
+ * The model's work over the chosen span as a trace, in `rows` or fewer: a legend; the newest
+ * session's context over two rows, its edge coloured by how near it is to compaction, with ┄
+ * where the agent compacts and ✂ where it did; a lane per session, each reply ▒ reading then █
+ * writing, ━ the tools run after it, labelled when there's room, ░ the rest of the time until the
+ * model was asked again, ▾ the person's messages, × a reply stopped; the time; and the selected or
+ * pointed-at reply in words. The span ends now, or around the selected reply when that's further
+ * back. Returns the rows it took, 0 with no room or no session.
  */
 function drawTurns(frame: Frame, inner: Rect, y: number, rows: number, model: LocalModel) {
   const sessions = worksOf(model).slice(0, 3)
   const primary = sessions[0]
-  if (!primary || rows < sessions.length + 4) {
+  const used = 1 + CHART + sessions.length + 2
+  if (!primary || rows < used) {
     ui.rects.timeline = NO_RECT
     geo.columns = 0
     return 0
@@ -532,57 +755,66 @@ function drawTurns(frame: Frame, inner: Rect, y: number, rows: number, model: Lo
   const live = end >= time
   const start = end - span
   const cell = span / columns
-  const chartRows = Math.max(1, Math.min(10, rows - sessions.length - 3))
-  const used = 1 + chartRows + sessions.length + 2
+  const request = liveOf(model, primary)
   ui.rects.timeline = { x: inner.x, y, columns: inner.columns, rows: used }
   geo.x0 = x0
   geo.columns = columns
   geo.start = start
   geo.span = span
   geo.chartTop = y + 1
-  geo.chartRows = chartRows
-  geo.laneTop = y + 1 + chartRows
+  geo.chartRows = CHART
+  geo.laneTop = y + 1 + CHART
   geo.lanes = sessions.length
 
   const minutes = SPANS[ui.timeline.span] ?? 10
-  text(
-    frame,
-    inner.x,
-    y,
-    `${focused ? "▸ " : ""}replies · ${live ? `last ${spanLabel(minutes)}` : `${spanLabel(minutes)} to ${clock(end)}`}`,
-    { fg: focused ? TEAL : FAINT, bold: focused },
-    inner,
-  )
-  const legend: [string, Color][] = [
-    ["▒", BLUE],
-    [" reading  ", FAINT],
-    ["█", GREEN],
-    [" writing  ", FAINT],
-    ["✂", VIOLET],
-    [" compacted  ", FAINT],
-    ["×", RED],
-    [" stopped", FAINT],
+  const title = `${focused ? "▸ " : ""}replies · ${live ? `last ${spanLabel(minutes)}` : `${spanLabel(minutes)} to ${clock(end)}`}`
+  text(frame, inner.x, y, title, { fg: focused ? TEAL : FAINT, bold: focused }, inner)
+  // The legend, right-aligned, keeping as many of its entries as fit.
+  const legend: [string, Color, string][] = [
+    ["▒", BLUE, "reading"],
+    ["█", GREEN, "writing"],
+    ["━", TEAL, "tool"],
+    ["░", MUTED, "waiting"],
+    ["▾", MUTED, "you"],
+    ["✂", VIOLET, "compacted"],
+    ["×", RED, "stopped"],
+    ["┄", TRIGGER, "compacts here"],
   ]
+  let keep = legend.length
   let width = 0
-  for (const [part] of legend) {
-    width += part.length
-  }
-  if (inner.columns > width + 26) {
-    let lx = inner.x + inner.columns - width
-    for (const [part, color] of legend) {
-      lx = text(frame, lx, y, part, { fg: color }, inner)
+  for (; keep > 0; keep--) {
+    width = 0
+    for (let at = 0; at < keep; at++) {
+      width += (legend[at]?.[2].length ?? 0) + 4
+    }
+    if (width - 2 <= inner.columns - title.length - 4) {
+      break
     }
   }
+  let lx = inner.x + inner.columns - width + 2
+  for (let at = 0; at < keep; at++) {
+    const [glyph, color, name] = legend[at] ?? ["", FAINT, ""]
+    lx = text(frame, lx, y, glyph, { fg: color }, inner)
+    lx = text(frame, lx, y, ` ${name}  `, { fg: FAINT }, inner)
+  }
 
-  // The context, as a sawtooth: it climbs with each reply and drops at each compaction. A light
-  // area, its top edge in the gauge's colour and a dim fill under it.
-  const mark =
-    selected && selected.at >= start && selected.at <= end
-      ? Math.min(columns - 1, columnOf(selected.at, start, span, columns))
-      : -1
-  let markTop = -1
-  let markFill: Color = FAINT
-  const most = model.ctx || primary.turns.reduce((top, turn) => Math.max(top, turn.context), 1)
+  // The context, as a sawtooth over two rows of eighths: it climbs with each reply and drops at
+  // each compaction. Its top edge is in the gauge's colour, a dim texture under it. Scaled so the
+  // compaction trigger sits near the top when it's known, else to the model's window.
+  const trigger = triggerOf(primary)
+  let peak = 1
+  for (const turn of primary.turns) {
+    peak = Math.max(peak, turn.context)
+  }
+  for (const one of primary.compactions) {
+    peak = Math.max(peak, one.before)
+  }
+  const top = trigger ? Math.max(trigger, peak) / 0.9 : model.ctx || peak
+  const limit = trigger || model.ctx || peak
+  const chartTop = y + 1
+  const bottomRow = y + CHART
+  values.length = columns
+  cuts.length = columns
   let turn = 0
   let squeeze = 0
   let value = 0
@@ -606,58 +838,109 @@ function drawTurns(frame: Frame, inner: Rect, y: number, rows: number, model: Lo
       cut ||= (one?.at ?? 0) > until - cell
       squeeze++
     }
-    if (!value && !cut) {
+    values[column] = value
+    cuts[column] = cut
+  }
+  const mark =
+    selected && selected.at >= start && selected.at <= end
+      ? Math.min(columns - 1, columnOf(selected.at, start, span, columns))
+      : -1
+  const levelOf = (amount: number) =>
+    amount ? Math.max(1, Math.round(Math.min(1, amount / top) * 8 * CHART)) : 0
+  for (let column = 0; column < columns; column++) {
+    const level = levelOf(values[column] ?? 0)
+    if (!level) {
       continue
     }
-    const ratio = Math.min(1, value / most)
-    const level = Math.max(1, Math.round(ratio * 8 * chartRows))
-    const top = Math.ceil(level / 8) - 1
+    const ratio = Math.min(1, (values[column] ?? 0) / limit)
     const color = gaugeColor(ratio)
     const fill = ratio >= 0.9 ? RED_FILL : ratio >= 0.75 ? AMBER_FILL : VIOLET_FILL
     const x = x0 + column
-    for (let row = 0; row < top; row++) {
-      text(frame, x, y + chartRows - row, "█", { fg: fill }, inner)
+    if (level > 8) {
+      text(frame, x, bottomRow, "▒", { fg: fill }, inner)
+      text(frame, x, chartTop, BLOCKS[level - 8] ?? "█", { fg: color }, inner)
+    } else {
+      text(frame, x, bottomRow, BLOCKS[level] ?? "█", { fg: color }, inner)
     }
-    text(frame, x, y + chartRows - top, BLOCKS[level - top * 8] ?? "█", { fg: color }, inner)
-    if (column === mark) {
-      markTop = top
-      markFill = fill
+  }
+  // Where the agent compacts: a dashed line through the empty cells of its row, and its label.
+  if (trigger) {
+    const level = levelOf(trigger)
+    const row = level > 8 ? chartTop : bottomRow
+    const empty = (column: number) => {
+      const at = levelOf(values[column] ?? 0)
+      return row === chartTop ? at <= 8 : at === 0
     }
-    if (cut) {
-      text(frame, x, y + 1, "✂", { fg: VIOLET, bold: true }, inner)
+    for (let column = 0; column < columns; column++) {
+      if (empty(column)) {
+        text(frame, x0 + column, row, "┄", { fg: TRIGGER }, inner)
+      }
+    }
+    const label = ` compacts at ~${short(trigger)} `
+    let run = 0
+    for (let column = 0; column < columns; column++) {
+      run = empty(column) && !cuts[column] ? run + 1 : 0
+      if (run === label.length + 2) {
+        text(frame, x0 + column - label.length, row, label, { fg: TRIGGER }, inner)
+        break
+      }
+    }
+  }
+  for (let column = 0; column < columns; column++) {
+    if (cuts[column]) {
+      text(frame, x0 + column, chartTop, "✂", { fg: VIOLET, bold: true }, inner)
     }
   }
   if (mark >= 0) {
-    for (let row = 0; row < chartRows; row++) {
-      text(
-        frame,
-        x0 + mark,
-        y + chartRows - row,
-        "│",
-        { fg: TEAL, bg: row < markTop ? markFill : undefined },
-        inner,
-      )
+    for (let row = chartTop; row <= bottomRow; row++) {
+      const level = levelOf(values[mark] ?? 0)
+      const under = row === bottomRow && level > 8
+      const ratio = Math.min(1, (values[mark] ?? 0) / limit)
+      const fill = ratio >= 0.9 ? RED_FILL : ratio >= 0.75 ? AMBER_FILL : VIOLET_FILL
+      text(frame, x0 + mark, row, "│", { fg: TEAL, bg: under ? fill : undefined }, inner)
     }
   }
   if (named) {
-    text(frame, inner.x, y + chartRows, "context", { fg: FAINT }, inner)
+    text(frame, inner.x, bottomRow, "context", { fg: FAINT }, inner)
   }
 
-  // A lane per session: reading the prompt until the first token, then writing.
+  // A lane per session: the time between replies first, then the tools, then the replies over
+  // them, then the marks.
   const pointer = frame.pointer
+  const at = (moment: number) => (moment - start) / cell
   let hovered: { turn: Turn; work: AgentWork } | undefined
   for (let lane = 0; lane < sessions.length; lane++) {
     const work = sessions[lane]
     if (!work) {
       continue
     }
-    const ly = y + 1 + chartRows + lane
+    const ly = y + 1 + CHART + lane
+    const row = { x: x0, y: ly, columns, rows: 1 }
+    const working = lane === 0 ? request : undefined
     if (named) {
       text(frame, inner.x, ly, truncate(work.name, named - 1), { fg: MUTED }, inner)
     }
     text(frame, x0, ly, "─".repeat(columns), { fg: "#262626" }, inner)
+    for (let index = 0; index < work.turns.length; index++) {
+      const one = work.turns[index]
+      const next = work.turns[index + 1]
+      if (!one) {
+        continue
+      }
+      const until = next ? beginOf(next) : working ? working.since : time
+      if (until > start && one.end < end) {
+        fillLane(frame, inner, row, at(one.end), at(until), "░", FAINT)
+      }
+    }
+    for (const run of work.tools) {
+      const stop = run.end || time
+      if (stop < start || run.start > end) {
+        continue
+      }
+      fillLane(frame, inner, row, at(run.start), at(stop), "━", run.error ? RED : TEAL)
+    }
     for (const one of work.turns) {
-      if (one.end < start || one.end - one.ms > end) {
+      if (one.end < start || beginOf(one) > end) {
         continue
       }
       if (!one.ms) {
@@ -665,32 +948,91 @@ function drawTurns(frame: Frame, inner: Rect, y: number, rows: number, model: Lo
         text(frame, x0 + column, ly, "×", { fg: RED, bold: true }, inner)
         continue
       }
-      const begin = one.end - one.ms
-      const first = columnOf(Math.max(start, begin), start, span, columns)
-      const read = columnOf(Math.max(start, begin + one.ttft), start, span, columns)
-      const last = Math.min(columns - 1, columnOf(one.end, start, span, columns))
       const chosen = one === selected?.turn
-      for (let column = Math.max(0, first); column <= last; column++) {
-        const reading = column < read && column < last
+      const read = at(beginOf(one) + one.ttft)
+      fillLane(frame, inner, row, at(beginOf(one)), Math.floor(read), "▒", chosen ? TEAL : BLUE)
+      drawWriting(frame, inner, row, read, at(one.end), chosen ? TEAL : GREEN)
+    }
+    if (working) {
+      fillLane(
+        frame,
+        inner,
+        row,
+        at(working.since),
+        columns,
+        working.stalled ? "▒" : "█",
+        working.stalled ? AMBER : livePulse(frame),
+      )
+    }
+    // A tool's name and time over it, when they fit before the model is asked again.
+    for (const run of work.tools) {
+      const stop = run.end || time
+      if (stop < start || run.start > end) {
+        continue
+      }
+      let next = working && working.since >= run.start ? working.since : time
+      for (const one of work.turns) {
+        const begin = beginOf(one)
+        if (begin >= run.start && begin < next) {
+          next = begin
+        }
+      }
+      const first = Math.max(0, Math.floor(at(run.start)))
+      // Up to the next reply, or a compaction or a message's mark, whichever comes first.
+      let reach = Math.min(columns, Math.floor(at(next)))
+      for (const one of work.compactions) {
+        const column = Math.floor(at(one.at))
+        if (column >= first && column < reach) {
+          reach = column
+        }
+      }
+      for (const ask of work.asks) {
+        const column = Math.floor(at(ask))
+        if (column >= first && column < reach) {
+          reach = column
+        }
+      }
+      const room = reach - first
+      const full = `${run.name} ${took(stop - run.start)}`
+      const label = full.length <= room ? full : run.name.length <= room ? run.name : ""
+      const ends = Math.ceil(at(stop))
+      for (let index = 0; index < label.length; index++) {
         text(
           frame,
-          x0 + column,
+          x0 + first + index,
           ly,
-          reading ? "▒" : "█",
-          { fg: chosen ? TEAL : reading ? BLUE : GREEN, bold: chosen },
+          label[index] ?? "",
+          {
+            fg: run.error ? RED : TEAL,
+            bg: first + index < ends ? TOOL_BG : undefined,
+            bold: true,
+          },
           inner,
         )
       }
     }
-    const since = lane === 0 && live ? liveSince(model) : 0
-    if (since) {
-      const color = livePulse(frame)
-      for (
-        let column = Math.max(0, columnOf(since, start, span, columns));
-        column < columns;
-        column++
-      ) {
-        text(frame, x0 + column, ly, "█", { fg: color }, inner)
+    for (const one of work.compactions) {
+      if (one.at >= start && one.at <= end) {
+        text(
+          frame,
+          x0 + Math.min(columns - 1, columnOf(one.at, start, span, columns)),
+          ly,
+          "✂",
+          { fg: VIOLET, bold: true },
+          inner,
+        )
+      }
+    }
+    for (const ask of work.asks) {
+      if (ask >= start && ask <= end) {
+        text(
+          frame,
+          x0 + Math.min(columns - 1, columnOf(ask, start, span, columns)),
+          ly,
+          "▾",
+          { fg: MUTED, bold: true },
+          inner,
+        )
       }
     }
     if (pointer.y === ly && pointer.x >= x0 && pointer.x < x0 + columns) {
@@ -700,14 +1042,14 @@ function drawTurns(frame: Frame, inner: Rect, y: number, rows: number, model: Lo
       }
     }
   }
-  if (!hovered && pointer.y > y && pointer.y <= y + chartRows && pointer.x >= x0) {
+  if (!hovered && pointer.y > y && pointer.y <= y + CHART && pointer.x >= x0) {
     const found = turnAt(primary, start + (pointer.x - x0 + 0.5) * cell, cell)
     if (found) {
       hovered = { turn: found, work: primary }
     }
   }
 
-  const axis = y + 1 + chartRows + sessions.length
+  const axis = y + 1 + CHART + sessions.length
   const pointed = hovered ? hovered.turn.end : (selected?.at ?? 0)
   if (pointed >= start && pointed <= end) {
     const column = Math.min(columns - 1, columnOf(pointed, start, span, columns))
@@ -734,7 +1076,7 @@ function drawTurns(frame: Frame, inner: Rect, y: number, rows: number, model: Lo
         ? `${clock(selected.at, true)}  ${selected.work.name} · ✂ compacted ${short(squeezed.before)} → ${short(squeezed.after)}, freed ${short(squeezed.before - squeezed.after)}`
         : focused
           ? "←→ pick a reply · ⏎ details · + - zoom · esc let go"
-          : summary(primary, start)
+          : summary(primary, start, minutes)
   text(
     frame,
     inner.x,
@@ -883,9 +1225,13 @@ function drawReplyDetail(
   if (y < bottom && stretch) {
     field(frame, rect, y++, "stretch", stretch, MUTED)
   }
+  const after = afterOf(work, turn, untilOf(model, work))
   if (y < bottom) {
-    const then =
-      turn.stop === "toolUse"
+    const names = toolNames(after)
+    const failed = after.tools.filter((run) => run.error).map((run) => run.name)
+    const then = names.length
+      ? `ran ${names.join(", ")} for ${took(after.toolMs)} · ${failed.length ? `${failed.filter((name, at) => failed.indexOf(name) === at).join(", ")} failed` : "ok"}`
+      : turn.stop === "toolUse"
         ? "ran a tool"
         : turn.stop === "stop"
           ? "done: the agent's turn ended"
@@ -895,11 +1241,30 @@ function drawReplyDetail(
     field(
       frame,
       rect,
-      y,
+      y++,
       "then",
       then,
-      turn.stop === "toolUse" ? TEAL : turn.stop === "aborted" ? AMBER : MUTED,
+      failed.length
+        ? RED
+        : turn.stop === "toolUse"
+          ? TEAL
+          : turn.stop === "aborted"
+            ? AMBER
+            : MUTED,
     )
+  }
+  if (y < bottom) {
+    // Time after the reply that was neither the model nor a tool: the person, when they wrote in
+    // it, else the agent itself.
+    const until = after.next || untilOf(model, work)
+    const ask = work.asks.find((at) => at > turn.end && (!until || at <= until))
+    const gap =
+      after.gap < 0
+        ? "the model hasn't been asked again yet"
+        : ask
+          ? `${took(after.gap)} waiting on you · you wrote at ${clock(ask, true)}`
+          : `${took(after.gap)} the agent's own, between ${after.tools.length ? "its tools" : "the reply"} and the next call`
+    field(frame, rect, y, "gap", gap, ask ? MUTED : FAINT)
   }
 }
 
@@ -950,9 +1315,19 @@ function drawCompactionDetail(
   }
 }
 
-/** The selected reply or compaction in full, in `rect`: when, whose, then its numbers. */
+/** When the model began on a session's current request; 0 when it isn't working for it now. */
+function untilOf(model: LocalModel, work: AgentWork) {
+  const primary = worksOf(model)[0]
+  return primary && primary.path === work.path ? (liveOf(model, primary)?.since ?? 0) : 0
+}
+
+/**
+ * The selected reply or compaction in full, in `rect`: when, whose, then its numbers. Whose goes
+ * on a line of its own when it doesn't fit beside when, so neither is cut.
+ */
 function drawDetail(frame: Frame, rect: Rect, one: Moment, model: LocalModel) {
   const head = `${one.turn ? "reply" : "✂ compaction"} · ${clock(one.at, true)} · ${compactDuration(Math.max(1, (now() - one.at) / 1000))} ago`
+  const who = `${one.work.name}  →  ${one.work.model || model.name}`
   const x = text(
     frame,
     rect.x,
@@ -961,18 +1336,16 @@ function drawDetail(frame: Frame, rect: Rect, one: Moment, model: LocalModel) {
     { fg: TEAL, bold: true },
     rect,
   )
+  const below = x + 2 + who.length > rect.x + rect.columns && rect.rows > 8
   text(
     frame,
-    x,
-    rect.y,
-    truncate(
-      `  ${one.work.name}  →  ${one.work.model || model.name}`,
-      Math.max(0, rect.x + rect.columns - x),
-    ),
+    below ? rect.x : x + 2,
+    below ? rect.y + 1 : rect.y,
+    truncate(who, Math.max(0, rect.x + rect.columns - (below ? rect.x : x + 2))),
     { fg: MUTED },
     rect,
   )
-  const y = rect.y + 1
+  const y = rect.y + (below ? 2 : 1)
   if (one.turn) {
     drawReplyDetail(frame, rect, y, one.turn, one.work, model)
   } else if (one.squeeze) {
@@ -982,13 +1355,50 @@ function drawDetail(frame: Frame, rect: Rect, one: Moment, model: LocalModel) {
 
 /** From this wide, a reply's details go beside the table rather than in its place. */
 const BESIDE = 150
+/** The table's "then" column. */
+const THEN = 16
+/** The narrowest the bar of where a reply's time went is drawn. */
+const BAR = 16
+
+/**
+ * Where a reply's time went, as a bar `width` cells wide for `scale` milliseconds: ▒ reading, █
+ * writing, ━ its tools and ░ the rest until the model was asked again.
+ */
+function drawCycle(
+  frame: Frame,
+  clip: Rect,
+  x: number,
+  y: number,
+  width: number,
+  scale: number,
+  turn: Turn,
+  after: After,
+  bg: Color | undefined,
+) {
+  const cells = (ms: number) => Math.round((Math.max(0, ms) / scale) * width)
+  const parts: [number, string, Color][] = [
+    [cells(turn.ttft), "▒", BLUE],
+    [cells(turn.ms - turn.ttft), "█", GREEN],
+    [cells(after.toolMs), "━", after.error ? RED : TEAL],
+    [cells(Math.max(0, after.gap)), "░", FAINT],
+  ]
+  let at = x
+  for (const [count, glyph, color] of parts) {
+    const room = Math.min(count, x + width - at)
+    if (room > 0) {
+      at = text(frame, at, y, glyph.repeat(room), { fg: color, bg }, clip)
+    }
+  }
+}
 
 /**
  * The replies and compactions of every session working a model, a line each, newest first,
  * under a header: when, whose, how long, the first token, tokens out and how fast, the context,
- * and what came next. The selected one is highlighted and kept in sight, with how many are
- * hidden above and below; its details open beside the table, or in its place when narrow.
- * Returns the rows it took.
+ * the tools run next and for how long, the gap before the model was asked again, and as the
+ * width allows, the prompt's new and cached tokens and a bar of where the time went. A reply
+ * being written now is pinned on top. The selected one is highlighted and kept in sight, with
+ * how many are hidden above and below; its details open beside the table, which then keeps to
+ * its first columns, or in its place when narrow. Returns the rows it took.
  */
 function drawReplies(frame: Frame, inner: Rect, y: number, rows: number, model: LocalModel) {
   ui.rects.replies = NO_RECT
@@ -998,16 +1408,22 @@ function drawReplies(frame: Frame, inner: Rect, y: number, rows: number, model: 
     return 0
   }
   const sessions = worksOf(model)
+  const primary = sessions[0]
+  const request = liveOf(model, primary)
   const selected = shownOf(list)
   const open = Boolean(selected && ui.timeline.open)
   ui.rects.replies = { x: inner.x, y, columns: inner.columns, rows }
+  // With one session, the name is the story's and the lane's: no column of its own.
+  const nameWidth =
+    sessions.length > 1 ? Math.max(12, Math.min(32, Math.floor(inner.columns * 0.16))) : 0
+  const base = 10 + nameWidth + 37 + 2 + THEN + 7
   let table = inner.columns
   if (selected && open) {
     if (inner.columns < BESIDE) {
       drawDetail(frame, { x: inner.x, y, columns: inner.columns, rows }, selected, model)
       return rows
     }
-    table = Math.floor(inner.columns * 0.6)
+    table = Math.min(base, Math.floor(inner.columns * 0.5))
     const x = inner.x + table + 2
     for (let row = 0; row < rows; row++) {
       text(frame, x - 2, y + row, "│", { fg: "#262626" }, inner)
@@ -1015,13 +1431,16 @@ function drawReplies(frame: Frame, inner: Rect, y: number, rows: number, model: 
     drawDetail(frame, { x, y, columns: inner.x + inner.columns - x, rows }, selected, model)
   }
   const clip = { x: inner.x, y, columns: table, rows }
-  // With one session, the name is the story's and the lane's: no column of its own.
-  const nameWidth = sessions.length > 1 ? Math.max(10, Math.min(36, table - 62)) : 0
-  const header = `${"time".padEnd(10)}${nameWidth ? "session".padEnd(nameWidth) : ""}${"took".padStart(7)}${"first".padStart(8)}${"out".padStart(7)}${"tok/s".padStart(7)}${"ctx".padStart(8)}  then`
+  // Past the first columns, the prompt's tokens, then a bar of where each reply's time went.
+  const tokensToo = table >= base + 15 + BAR + 2
+  const barX = base + (tokensToo ? 15 : 0) + 2
+  const bar = table - barX >= BAR ? table - barX : 0
+  const header = `${"time".padEnd(10)}${nameWidth ? "session".padEnd(nameWidth) : ""}${"took".padStart(7)}${"first".padStart(8)}${"out".padStart(7)}${"tok/s".padStart(7)}${"ctx".padStart(8)}  ${"then".padEnd(THEN)}${"gap".padStart(7)}${tokensToo ? `${"new".padStart(7)}${"cached".padStart(8)}` : ""}`
   text(frame, inner.x, y, truncate(header, table), { fg: FAINT }, clip)
-
-  // The rows under the header; when they don't all fit, the last says how many more are older.
-  const visible = rows - 1
+  // A reply being written now, on top; then the rows; when they don't all fit, the last line says
+  // how many more are older.
+  const pinned = request && primary ? 1 : 0
+  const visible = rows - 1 - pinned
   const room = list.length <= visible ? visible : visible - 1
   let scroll = selected ? Math.min(ui.timeline.scroll, Math.max(0, list.length - room)) : 0
   if (selected && ui.timeline.cursor < scroll) {
@@ -1030,16 +1449,76 @@ function drawReplies(frame: Frame, inner: Rect, y: number, rows: number, model: 
     scroll = ui.timeline.cursor - room + 1
   }
   ui.timeline.scroll = scroll
-  geo.tableY = y + 1
+  geo.tableY = y + 1 + pinned
   geo.scroll = scroll
-  geo.tableRows = Math.min(room, list.length - scroll)
-  if (scroll > 0) {
-    const hint = `↑ ${scroll} newer`
-    text(frame, inner.x + table - hint.length, y, hint, { fg: FAINT }, clip)
+  geo.tableRows = Math.max(0, Math.min(room, list.length - scroll))
+  // What the table holds, against the trace's span above it: every reply read from the session.
+  const replies = list.filter((one) => one.turn).length
+  const hint = scroll > 0 ? `↑ ${scroll} newer` : ""
+  const all = `all ${replies} repl${replies === 1 ? "y" : "ies"} read`
+  const held =
+    hint && header.length + all.length + hint.length + 7 <= table ? `${hint} · ${all}` : hint || all
+  const fits = header.length + held.length + 2 <= table
+  if (fits || hint) {
+    text(
+      frame,
+      inner.x + table - (fits ? held : hint).length,
+      y,
+      fits ? held : hint,
+      { fg: FAINT },
+      clip,
+    )
+  }
+  const heading = "where the time went"
+  const left = table - barX - (fits ? held.length + 2 : 0)
+  if (bar && left >= 8) {
+    text(frame, inner.x + barX, y, truncate(heading, left), { fg: FAINT }, clip)
   }
   const older = list.length - scroll - room
   if (older > 0) {
     text(frame, inner.x, y + rows - 1, `↓ ${older} older`, { fg: FAINT }, clip)
+  }
+  // The bar's scale: the longest reply with what came after it, among those shown.
+  let scale = request?.ms ?? 1
+  const afters: After[] = []
+  for (let row = 0; row < geo.tableRows; row++) {
+    const event = list[scroll + row]
+    const after = event?.turn
+      ? afterOf(event.work, event.turn, event.work === primary ? (request?.since ?? 0) : 0)
+      : undefined
+    if (after && event?.turn) {
+      scale = Math.max(scale, event.turn.ms + after.toolMs + Math.max(0, after.gap))
+      afters[row] = after
+    }
+  }
+  const nameOf = (work: AgentWork) =>
+    nameWidth ? truncate(work.name, nameWidth - 2).padEnd(nameWidth) : ""
+  if (request && primary) {
+    const ly = y + 1
+    const status: { text: string; color: Color } = request.stalled
+      ? { text: `silent ${took(request.ms)}`, color: AMBER }
+      : { text: request.reading ? "reading…" : "writing…", color: livePulse(frame) }
+    const x = text(frame, inner.x, ly, "▶ now".padEnd(10), { fg: status.color, bold: true }, clip)
+    const after = text(
+      frame,
+      x,
+      ly,
+      `${nameOf(primary)}${`${(request.ms / 1000).toFixed(1)}s`.padStart(7)}${"…".padStart(8)}${"…".padStart(7)}${"…".padStart(7)}${"…".padStart(8)}  `,
+      { fg: TEXT },
+      clip,
+    )
+    text(frame, after, ly, status.text, { fg: status.color, bold: request.stalled }, clip)
+    if (bar) {
+      const width = Math.max(1, Math.round((request.ms / scale) * bar))
+      text(
+        frame,
+        inner.x + barX,
+        ly,
+        (request.stalled ? "▒" : "█").repeat(Math.min(bar, width)),
+        { fg: status.color },
+        clip,
+      )
+    }
   }
   for (let row = 0; row < geo.tableRows; row++) {
     const event = list[scroll + row]
@@ -1047,8 +1526,8 @@ function drawReplies(frame: Frame, inner: Rect, y: number, rows: number, model: 
       break
     }
     const when = clock(event.at, true).padEnd(10)
-    const name = nameWidth ? truncate(event.work.name, nameWidth - 2).padEnd(nameWidth) : ""
-    const ly = y + 1 + row
+    const name = nameOf(event.work)
+    const ly = geo.tableY + row
     const chosen = event === selected
     const turn = event.turn
     const bg = chosen ? "#13302c" : undefined
@@ -1067,18 +1546,51 @@ function drawReplies(frame: Frame, inner: Rect, y: number, rows: number, model: 
       )
       continue
     }
+    if (!turn.ms) {
+      text(
+        frame,
+        inner.x,
+        ly,
+        truncate(`${when}${name}× stopped`, table),
+        { fg: chosen ? TEAL : RED, bold: chosen, bg },
+        clip,
+      )
+      continue
+    }
+    const after = afters[row] ?? afterOf(event.work, turn)
     const rate = turnRate(turn)
-    const line = turn.ms
-      ? `${when}${name}${`${(turn.ms / 1000).toFixed(1)}s`.padStart(7)}${`${(turn.ttft / 1000).toFixed(1)}s`.padStart(8)}${short(turn.output).padStart(7)}${(rate ? rate.toFixed(0) : "").padStart(7)}${short(turn.context).padStart(8)}  ${turn.stop === "toolUse" ? "tool" : turn.stop === "stop" ? "done" : turn.stop}`
-      : `${when}${name}× stopped`
-    text(
+    const numbers = `${when}${name}${`${(turn.ms / 1000).toFixed(1)}s`.padStart(7)}${`${(turn.ttft / 1000).toFixed(1)}s`.padStart(8)}${short(turn.output).padStart(7)}${(rate ? rate.toFixed(0) : "").padStart(7)}${short(turn.context).padStart(8)}  `
+    let x = text(frame, inner.x, ly, numbers, { fg: chosen ? TEAL : TEXT, bold: chosen, bg }, clip)
+    const then = thenOf(turn, after)
+    x = text(
       frame,
-      inner.x,
+      x,
       ly,
-      truncate(line, table),
-      { fg: chosen ? TEAL : turn.ms ? TEXT : RED, bold: chosen, bg },
+      truncate(then.text, THEN - 1).padEnd(THEN),
+      { fg: chosen ? TEAL : then.color, bold: chosen, bg },
       clip,
     )
+    x = text(
+      frame,
+      x,
+      ly,
+      (after.gap >= 50 ? took(after.gap) : after.gap >= 0 ? "·" : "").padStart(7),
+      { fg: chosen ? TEAL : MUTED, bg },
+      clip,
+    )
+    if (tokensToo) {
+      text(
+        frame,
+        x,
+        ly,
+        `${short(turn.input).padStart(7)}${short(turn.cached).padStart(8)}`,
+        { fg: chosen ? TEAL : FAINT, bg },
+        clip,
+      )
+    }
+    if (bar) {
+      drawCycle(frame, clip, inner.x + barX, ly, bar, scale, turn, after, bg)
+    }
   }
   return rows
 }

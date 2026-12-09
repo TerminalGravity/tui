@@ -219,7 +219,7 @@ function drawRibbon(frame: Frame, rect: Rect) {
       inner.x,
       y,
       truncate(
-        `${Math.abs(state.battery.watts).toFixed(0)} W${state.fans.length ? ` · fans ${(fan * 100).toFixed(0)}%` : ""}`,
+        `${state.watts.toFixed(0)} W${state.fans.length ? ` · fans ${(fan * 100).toFixed(0)}%` : ""}`,
         columns,
       ),
       { fg: MUTED },

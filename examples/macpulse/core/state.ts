@@ -48,7 +48,6 @@ const state = {
   cpuHistory: [] as number[],
   gpu: { device: 0, renderer: 0, tiler: 0, memory: 0, allocated: 0 },
   gpuHistory: [] as number[],
-  rendererHistory: [] as number[],
   mem: { used: 0, wired: 0, compressed: 0, cached: 0, swapUsed: 0, swapTotal: 0, swapping: 0 },
   /** The kernel's memory pressure: 1 normal, 2 warning, 4 critical. */
   pressure: 1,
@@ -70,6 +69,9 @@ const state = {
     adapter: 0,
     mode: "",
   },
+  /** What the whole Mac draws, in watts, from the power telemetry; 0 when nothing says. */
+  watts: 0,
+  /** The system's watts, not the battery's flow. */
   wattHistory: [] as number[],
   /** Fan speeds and their maximums in rpm, read from the SMC. Empty on Macs without fans. */
   fans: [] as { rpm: number; max: number }[],

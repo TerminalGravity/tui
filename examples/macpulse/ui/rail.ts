@@ -16,7 +16,6 @@ import { panel } from "./widgets.ts"
 // strip, one or two dense lines, on narrow ones. Busy is not a warning here: only pressure,
 // paging, heat and fans near their top turn amber or red.
 
-const CORE_BARS = "▁▂▃▄▅▆▇█"
 const GIB = 1024 ** 3
 const NO_VALUES: number[] = []
 
@@ -124,14 +123,6 @@ function flush(frame: Frame, x: number, y: number, clip: Rect, gap: number, cut:
   }
 }
 
-function coreStrip() {
-  let out = ""
-  for (const share of state.cores) {
-    out += CORE_BARS[Math.max(0, Math.min(7, Math.round(share * 7)))] ?? "▁"
-  }
-  return out
-}
-
 function percent(share: number) {
   return `${Math.round(share * 100)}%`
 }
@@ -140,27 +131,26 @@ function gb(value: number) {
   return Math.round(value / GIB)
 }
 
-/** A size with a one-letter unit and no space: `4G`, `1T`, `512M`. */
-function size(value: number) {
-  const units = "BKMGTP"
-  let at = 0
-  let n = value
-  while (n >= 1024 && at < units.length - 1) {
-    n /= 1024
-    at++
-  }
-  return `${n >= 10 || at === 0 ? Math.round(n) : Number(n.toFixed(1))}${units[at] ?? ""}`
-}
-
-/** Bytes a second, short: `46K`, `1.2M`. */
+/** Bytes a second, short: `46K/s`, `1.2M/s`. */
 function rate(value: number) {
   return value >= 1e9
-    ? `${(value / 1e9).toFixed(1)}G`
+    ? `${(value / 1e9).toFixed(1)}G/s`
     : value >= 1e6
-      ? `${(value / 1e6).toFixed(1)}M`
+      ? `${(value / 1e6).toFixed(1)}M/s`
       : value >= 1e3
-        ? `${Math.round(value / 1e3)}K`
-        : `${Math.round(value)}B`
+        ? `${Math.round(value / 1e3)}K/s`
+        : `${Math.round(value)}B/s`
+}
+
+/** What the whole Mac draws: `112 W`. */
+function watts() {
+  return `${Math.round(state.watts)} W`
+}
+
+function batteryWords() {
+  const b = state.battery
+  word(percent(b.percent), b.percent < 0.1 ? RED : b.percent < 0.2 ? AMBER : TEXT)
+  word(b.charging ? "charging" : b.external ? "on AC" : "on battery", FAINT)
 }
 
 function tempLevel(celsius: number) {
@@ -199,10 +189,6 @@ function cpuLine() {
   item()
   word("load", MUTED)
   word((state.load[0] ?? 0).toFixed(1), TEXT)
-  if (state.cores.length) {
-    item()
-    word(coreStrip(), TEAL)
-  }
 }
 
 function gpuLine() {
@@ -231,21 +217,17 @@ function powerLine() {
   const b = state.battery
   item()
   word("PWR", MUTED)
+  if (state.watts > 0) {
+    word(watts(), TEXT)
+  }
   if (!b.present) {
-    word("no battery", FAINT)
+    if (!state.watts) {
+      word("no battery", FAINT)
+    }
     return
   }
-  word(Math.abs(b.watts).toFixed(0), TEXT)
-  word(b.watts >= 0 ? "W in" : "W out", FAINT)
-  if (b.external && b.adapter) {
-    item()
-    word("AC", MUTED)
-    word(String(b.adapter), TEXT)
-    word("W", FAINT)
-  }
   item()
-  word(percent(b.percent), b.percent < 0.1 ? RED : b.percent < 0.2 ? AMBER : TEXT)
-  word(b.charging ? "charging" : b.external ? "on AC" : "on battery", FAINT)
+  batteryWords()
   if (b.remaining && !b.external) {
     item()
     word(b.remaining, TEXT)
@@ -313,14 +295,29 @@ function sectionLine(section: number) {
 
 function sectionSpark(frame: Frame, section: number, rect: Rect) {
   if (section === 0) {
-    drawSparkline(frame, rect, state.cpuHistory, { min: 0, max: 100, style: { fg: TEAL } })
+    drawSparkline(frame, rect, state.cpuHistory, {
+      min: 0,
+      max: 100,
+      style: { fg: TEAL },
+    })
   } else if (section === 1) {
-    drawSparkline(frame, rect, state.gpuHistory, { min: 0, max: 100, style: { fg: VIOLET } })
+    drawSparkline(frame, rect, state.gpuHistory, {
+      min: 0,
+      max: 100,
+      style: { fg: VIOLET },
+    })
   } else if (section === 2) {
-    drawSparkline(frame, rect, state.memHistory, { min: 0, max: 100, style: { fg: BLUE } })
+    drawSparkline(frame, rect, state.memHistory, {
+      min: 0,
+      max: 100,
+      style: { fg: BLUE },
+    })
   } else if (section === 3) {
-    if (state.battery.present) {
-      drawSparkline(frame, rect, state.wattHistory, { min: 0, style: { fg: MUTED } })
+    if (state.wattHistory.length) {
+      drawSparkline(frame, rect, state.wattHistory, {
+        min: 0,
+        style: { fg: MUTED },
+      })
     }
   } else if (section === 4) {
     drawSparkline(frame, rect, state.tempHistory, {
@@ -332,7 +329,9 @@ function sectionSpark(frame: Frame, section: number, rect: Rect) {
     })
   } else {
     const half = Math.floor((rect.columns - 1) / 2)
-    drawSparkline(frame, { ...rect, columns: half }, state.rxHistory, { style: { fg: BLUE } })
+    drawSparkline(frame, { ...rect, columns: half }, state.rxHistory, {
+      style: { fg: BLUE },
+    })
     drawSparkline(
       frame,
       { ...rect, x: rect.x + half + 1, columns: rect.columns - half - 1 },
@@ -383,7 +382,12 @@ function drawRail(frame: Frame, rect: Rect) {
     flush(frame, inner.x, y, inner, 2, true)
     y++
     if (layout.spark > 0) {
-      sectionSpark(frame, section, { x: inner.x, y, columns: inner.columns, rows: layout.spark })
+      sectionSpark(frame, section, {
+        x: inner.x,
+        y,
+        columns: inner.columns,
+        rows: layout.spark,
+      })
       y += layout.spark
     }
     y += layout.gap
@@ -401,13 +405,14 @@ function vitalsLine(width: number) {
   spark(state.gpuHistory, width, VIOLET, 0, 100)
   item()
   word("mem", MUTED)
-  word(`${gb(state.mem.used)}/${gb(info.memory)}`, TEXT)
+  word(`${gb(state.mem.used)}/${gb(info.memory)} GB`, TEXT)
   if (state.pressure > 1) {
     word(pressureName(), pressureColor())
   }
-  if (state.mem.swapUsed > 0) {
-    word("swap", MUTED)
-    word(size(state.mem.swapUsed), swapColor())
+  // Swap in use is history, and has the second row; paging now is worth the first.
+  if (state.mem.swapping > 0) {
+    word("paging", MUTED)
+    word(`${bytes(state.mem.swapping, 0)}/s`, swapColor())
   }
   if (state.temps.hottest || state.fans.length) {
     item()
@@ -420,53 +425,42 @@ function vitalsLine(width: number) {
       word(percent(share), fanColor(share))
     }
   }
-  if (state.battery.present) {
+  if (state.watts > 0) {
     item()
-    word(`${Math.abs(state.battery.watts).toFixed(0)}W`, TEXT)
+    word(watts(), TEXT)
   }
   item()
   word(`↓${rate(state.net.rx)}`, TEXT)
   word(`↑${rate(state.net.tx)}`, TEXT)
   if (state.disk.total) {
     item()
-    word(size(state.disk.free), TEXT)
+    word(bytes(state.disk.free), TEXT)
     word("free", FAINT)
   }
 }
 
 function vitalsDetail() {
-  if (state.cores.length) {
-    item()
-    word("cores", MUTED)
-    word(coreStrip(), TEAL)
-  }
   item()
   word("load", MUTED)
   word(state.load.map((value) => value.toFixed(1)).join(" "), TEXT)
   item()
-  word("gpu wired", MUTED)
-  word(size(state.gpu.memory), TEXT)
-  item()
-  word("compressed", MUTED)
-  word(size(state.mem.compressed), TEXT)
-  item()
   word("pressure", MUTED)
   word(pressureName(), pressureColor())
+  item()
+  word("swap", MUTED)
+  word(bytes(state.mem.swapUsed), swapColor())
+  item()
+  word("gpu wired", MUTED)
+  word(bytes(state.gpu.memory), TEXT)
   if (state.thermal > 0) {
     item()
     word("throttling", state.thermal >= 2 ? RED : AMBER)
   }
-  const b = state.battery
-  if (b.present) {
+  if (state.battery.present) {
     item()
     word("battery", MUTED)
-    word(percent(b.percent), b.percent < 0.1 ? RED : b.percent < 0.2 ? AMBER : TEXT)
-    word(b.charging ? "charging" : b.external ? "on AC" : "on battery", FAINT)
+    batteryWords()
   }
-  item()
-  word("total", MUTED)
-  word(`↓${size(state.net.rxTotal)}`, TEXT)
-  word(`↑${size(state.net.txTotal)}`, TEXT)
 }
 
 /** The vitals strip: one dense borderless line of the machine, and a fuller second with room. */

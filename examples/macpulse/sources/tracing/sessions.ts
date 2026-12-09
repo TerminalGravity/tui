@@ -1,5 +1,6 @@
 import { now } from "../../core/clock.ts"
 import { isBackground, projectOf, workingFolders } from "./agents.ts"
+import { sampleClaude } from "./claude.ts"
 
 // Coding agents' CLIs, Claude Code, Codex and omp: each session is a process of its own, and what it
 // starts (shells, tools, servers) is its too. Sessions are added up by the project they work in,
@@ -87,6 +88,8 @@ interface SessionGroup {
   cpu: number
   memory: number
   gpu: number
+  /** The sessions' own pids. */
+  pids?: number[]
 }
 
 /** Each agent's sessions: how many, and by project, the busiest first. */
@@ -140,6 +143,7 @@ async function sampleSessions(roots: Map<number, SessionRoot>, procs: SessionPro
       cpu: 0,
       memory: 0,
       gpu: 0,
+      pids: [],
     }
     groups.set(key, group)
     return group
@@ -147,6 +151,7 @@ async function sampleSessions(roots: Map<number, SessionRoot>, procs: SessionPro
   for (const [pid, root] of roots) {
     const group = groupOf(pid, root)
     group.sessions++
+    group.pids?.push(pid)
     if (root.background) {
       group.background++
     }
@@ -161,6 +166,15 @@ async function sampleSessions(roots: Map<number, SessionRoot>, procs: SessionPro
       group.gpu += proc.gpu
     }
   }
+  const claude = new Map<number, string>()
+  for (const [pid, root] of roots) {
+    const cwd = folders.get(pid) ?? ""
+    if (root.agent === "claude" && cwd) {
+      claude.set(pid, cwd)
+    }
+  }
+  await sampleClaude(claude)
+
   agentSessions.clear()
   const sorted = [...groups.values()].toSorted(
     (a, b) => b.cpu - a.cpu || b.memory - a.memory || a.project.localeCompare(b.project),

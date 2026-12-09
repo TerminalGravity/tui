@@ -1,5 +1,5 @@
 [
-  ' ◉ macpulse  forge-mac · Apple M3 Pro                                                                                                                                        up 1d 0h 00m 06s  14:00:06',
+  ' ◉ macpulse  forge-mac · Apple M3 Pro                                                                                                                                                   up 1d 0h  14:00',
   '▌ ◦ nothing generating · no models loaded',
   '▌   when an agent asks a local model for something, its story is told here',
   '',
@@ -24,6 +24,9 @@
   '│   Google Chrome for Testing ×2                                                                     264 MB    ·   6%││                                                                                │',
   '│   Terminal ×2                                                                                      191 MB    ·   1%││                                                                                │',
   '│   macpulse                                                                                         117 MB    ·   5%││                                                                                │',
+  '│   WindowServer                                                                                     410 MB    ·   4%││                                                                                │',
+  '│   kernel_task                                                                                       20 MB    ·   4%││                                                                                │',
+  '│   launchd                                                                                           14 MB    ·    ·││                                                                                │',
   '│                                                                                                                    ││                                                                                │',
   '│                                                                                                                    ││                                                                                │',
   '│                                                                                                                    ││                                                                                │',
@@ -47,12 +50,9 @@
   '│                                                                                                                    ││                                                                                │',
   '│                                                                                                                    ││                                                                                │',
   '│                                                                                                                    ││                                                                                │',
-  '│                                                                                                                    ││                                                                                │',
-  '│                                                                                                                    ││                                                                                │',
-  '│+3 more · 443.8 MB                                                                                                  ││                                                                                │',
   '│system & wired · ~10.6 GB                                                                                           ││ ↑↓ or a click picks a row · → ← unfold and fold · s sorts                      │',
   '╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────╯',
-  'CPU 22% ▂▂▂▂▂▂  GPU 0%         mem 16/36  ↓0B ↑0B',
-  'cores ▂▂▃▄▃▃▃▂▂▂▂▂  load 3.1 2.8 2.6  gpu wired 0B  compressed 640M  pressure normal  total ↓0B ↑0B',
+  'CPU 22% ▂▂▂▂▂▂  GPU 0%         mem 16/36 GB  ↓0B/s ↑0B/s',
+  'load 3.1 2.8 2.6  pressure normal  swap 0 B  gpu wired 0 B',
   '  1 work   2 who   3 machine   9 aura    ? help   p pause   q quit                                                                                   ↑↓ select   ⏎ details   →← fold   s sort: memory'
 ]

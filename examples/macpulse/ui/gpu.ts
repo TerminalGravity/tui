@@ -1,8 +1,14 @@
-import { createChart, type Frame, type Rect, text, widthOf } from "../../../packages/tui/src/index.ts"
+import {
+  createChart,
+  type Frame,
+  type Rect,
+  text,
+  widthOf,
+} from "../../../packages/tui/src/index.ts"
 import { now } from "../core/clock.ts"
 import { bytes, compactDuration } from "../core/format.ts"
 import { type AppUsage, info, recent, shown, state } from "../core/state.ts"
-import { BLUE, FAINT, MUTED, PINK, TEXT, VIOLET } from "../core/theme.ts"
+import { FAINT, MUTED, TEXT, VIOLET } from "../core/theme.ts"
 import { label, meterRow, panel } from "./widgets.ts"
 
 const gpuChart = createChart()
@@ -30,7 +36,9 @@ function drawUsers(frame: Frame, inner: Rect, y: number) {
   const end = inner.x + inner.columns
   let x = text(frame, inner.x, y, "on gpu  ", { fg: FAINT }, inner)
   if (!using.length) {
-    const ago = last.name ? ` · last: ${last.name} ${compactDuration((at - last.at) / 1000)} ago` : ""
+    const ago = last.name
+      ? ` · last: ${last.name} ${compactDuration((at - last.at) / 1000)} ago`
+      : ""
     text(frame, x, y, `idle${ago}`, { fg: MUTED }, inner)
     return
   }
@@ -45,39 +53,20 @@ function drawUsers(frame: Frame, inner: Rect, y: number) {
 
 function drawGpu(frame: Frame, rect: Rect) {
   const inner = panel(frame, rect, `GPU · ${info.gpuCores || "?"} cores · Metal`, VIOLET)
-  if (inner.rows < 3) {
+  if (inner.rows < 1) {
     return
   }
   meterRow(frame, inner, inner.y, "device", shown.gpu, `${(shown.gpu * 100).toFixed(0)}%`, VIOLET)
-  meterRow(
-    frame,
-    inner,
-    inner.y + 1,
-    "renderer",
-    shown.renderer,
-    `${(shown.renderer * 100).toFixed(0)}%`,
-    PINK,
-  )
-  meterRow(
-    frame,
-    inner,
-    inner.y + 2,
-    "tiler",
-    shown.tiler,
-    `${(shown.tiler * 100).toFixed(0)}%`,
-    BLUE,
-  )
-  if (inner.rows > 3) {
-    label(frame, inner.x, inner.y + 3, "gpu memory", bytes(state.gpu.memory), inner, VIOLET)
+  if (inner.rows > 1) {
+    label(frame, inner.x, inner.y + 1, "gpu memory", bytes(state.gpu.memory), inner, VIOLET)
   }
-  if (inner.rows > 4) {
-    drawUsers(frame, inner, inner.y + 4)
+  if (inner.rows > 2) {
+    drawUsers(frame, inner, inner.y + 2)
   }
-  const chart = { ...inner, y: inner.y + 5, rows: inner.rows - 5 }
+  const chart = { ...inner, y: inner.y + 3, rows: inner.rows - 3 }
   if (chart.rows > 1) {
     gpuChart.draw(frame, chart, {
       series: [
-        { values: recent(state.rendererHistory, (chart.columns - 5) * 2), style: { fg: PINK } },
         { values: recent(state.gpuHistory, (chart.columns - 5) * 2), style: { fg: VIOLET } },
       ],
       min: 0,

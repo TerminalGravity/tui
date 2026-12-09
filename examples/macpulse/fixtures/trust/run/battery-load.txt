@@ -1,0 +1,14 @@
++-o AppleSmartBattery  <class AppleSmartBattery, id 0x100000def, registered, matched, active, busy 0 (0 ms), retain 7>
+    {
+      "TimeRemaining" = 0
+      "AdapterDetails" = {"Watts"=94,"Name"="140W USB-C Power Adapter","Voltage"=20000}
+      "PowerTelemetryData" = {"SystemEnergyConsumed"=12439,"AdapterEfficiencyLoss"=974,"SystemLoad"=115360,"SystemCurrentIn"=4439,"SystemVoltageIn"=19583,"SystemPowerIn"=86938,"BatteryPower"=18446744073709523194,"PowerTelemetryErrorCount"=0}
+      "ExternalConnected" = Yes
+      "InstantAmperage" = 18446744073709549570
+      "Voltage" = 13036
+      "CurrentCapacity" = 100
+      "MaxCapacity" = 100
+      "IsCharging" = No
+      "CycleCount" = 5
+      "BatteryData" = {"DesignCapacity"=8532,"AppleRawMaxCapacity"=8624,"FullChargeCapacity"=8624}
+    }

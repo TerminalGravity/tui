@@ -149,7 +149,7 @@ test("the apps panel lists each agent's sessions under it, by project, the rest 
     "│     └ code/billing-api  590 MB  ·  33%││",
     "│     └ billing-api · fix-refunds · bg  422 MB  ·  6%││",
     "│     └ code/docs-site · bg  352 MB  ·  2%││",
-    "│     ▸ 2 more · notes, spare  527 MB  ·  ·││",
+    "│     ▸ 2 more · notes, idle (pre-warmed)  527 MB  ·  ·││",
   ])
   const codex = lines.findIndex((line) => line.includes("codex · 1 session"))
   assert.equal(lines[codex + 1], "│     └ code/scratch  205 MB  ·  4%││")

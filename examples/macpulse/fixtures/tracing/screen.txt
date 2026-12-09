@@ -1,5 +1,5 @@
 [
-  ' ◉ macpulse  lab-mac · MacBook Pro · Apple M4 Max · macOS 26.1 (25B78)                                                                                                       up 2d 1h 00m 06s  10:00:06',
+  ' ◉ macpulse  lab-mac · MacBook Pro · Apple M4 Max · macOS 26.1                                                                                                                          up 2d 1h  10:00',
   ' ▲ chip throttling for heat',
   '   → lab-coder-7b at 60% GPU for grade-a (Grader) via Unsloth Studio ×2 · give it air, or High Power Mode to let the fans run                                                                 x dismiss',
   '▌ ◦ nothing generating · 2 models loaded: lab-coder-7b, lab-embed-small',
@@ -10,7 +10,7 @@
   '│ ● lab-embed-small                                                                                                                                                          Unsloth  64 MB  idle      │',
   '│──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│',
   '│Q4_K_M · 4.6 GB on disk · llama.cpp via Unsloth Studio                                                                                                                                                │',
-  '│ctx 16K · KV f16 · flash-attn · up 1h 10m                                                                                                                                                             │',
+  '│window 16K · KV f16 · flash-attn · up 1h 10m                                                                                                                                                          │',
   '│connected grade-a (Grader) via Unsloth Studio ×2, grade-b (Grader) via Unsloth Studio, Unsloth Studio window, Quill Notes, WebKit                                                                     │',
   '│▶ grade-a · started by Grader at 09:30                                                                                                                                                                │',
   '│  41 done · last result 18s ago · results.jsonl                                                                                                                                                       │',
@@ -20,7 +20,6 @@
   '│Studio serving                                                                                                                                                                                        │',
   '│                                                                                                                                                                                                      │',
   '│activity busy · 6 connections open · GPU 60% · no stats without its key                                                                                                                               │',
-  '│                                                                                                                                                                                                      │',
   '│                                                                                                                                                                                                      │',
   '│                                                                                                                                                                                                      │',
   '│                                                                                                                                                                                                      │',
@@ -50,9 +49,10 @@
   '│                                                                                                                                                                                                      │',
   '│                                                                                                                                                                                                      │',
   '│                                                                                                                                                                                                      │',
+  '│                                                                                                                                                                                                      │',
   '│llama.cpp b6600 · 127.0.0.1:8081 · 5.0 GB rss · pid 2201                                                                                                                                              │',
   '╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯',
-  'CPU 32% ▃▃▃▃▃▃  GPU 81% ▆▆▆▆▆▆  mem 44/64 swap 2.1G  81° fans 40%  19W  ↓0B ↑0B  670G free',
-  'cores ▂▂▂▂▅▅▄▄▄▅▃▃▃▃  load 4.1 3.8 3.5  gpu wired 28G  compressed 2.9G  pressure normal  throttling  battery 82% charging  total ↓45G ↑2.9G',
+  'CPU 32% ▃▃▃▃▃▃  GPU 81% ▆▆▆▆▆▆  mem 44/64 GB  81° fans 40%  ↓0B/s ↑0B/s  669.6 GB free',
+  'load 4.1 3.8 3.5  pressure normal  swap 2.1 GB  gpu wired 28.0 GB  throttling  battery 82% charging',
   '  1 work   2 who   3 machine   9 aura    ? help   tab focus   p pause   q quit   x dismiss                                                                            ↑↓ model   ⏎ replies   u unload'
 ]

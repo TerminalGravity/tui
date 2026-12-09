@@ -176,8 +176,9 @@ function drawModels(frame: Frame, rect: Rect) {
     inner,
   )
   const setup = [
+    // The window the server loaded it with, and the most the model could take.
     model.ctx
-      ? `ctx ${tokens(model.ctx)}${model.maxCtx > model.ctx ? ` of ${tokens(model.maxCtx)}` : ""}`
+      ? `window ${tokens(model.ctx)}${model.maxCtx > model.ctx ? ` (model max ${tokens(model.maxCtx)})` : ""}`
       : "",
     model.kv ? `KV ${model.kv}` : "",
     model.flash ? "flash-attn" : "",
@@ -253,8 +254,10 @@ function drawModels(frame: Frame, rect: Rect) {
       }
     }
   }
-  if (model.notes.length) {
-    text(frame, inner.x, y++, model.notes.join(" · "), { fg: FAINT }, inner)
+  // An engine's notes, less its architecture's internal name, which says nothing here.
+  const notes = model.notes.filter((note) => !note.startsWith("arch "))
+  if (notes.length) {
+    text(frame, inner.x, y++, notes.join(" · "), { fg: FAINT }, inner)
   }
   y++
 
@@ -441,36 +444,19 @@ function drawModels(frame: Frame, rect: Rect) {
   const queued = metric("requests_deferred")
   const session = model.metrics.size
     ? `session ${short(fresh + reused)} in · ${short(out)} out${running || queued ? ` · ${running} requests running, ${queued} queued` : ""}`
-    : shelf
-      ? `installed · ${shelf}`
-      : ""
-  text(
-    frame,
-    inner.x,
-    bottom - 2,
-    session,
-    { fg: shelf && !model.metrics.size ? FAINT : MUTED },
-    inner,
-  )
-  // An agent's replies, on a timeline that takes the room, leaving a few rows for recent runs.
-  const free = bottom - 3 - y
-  // A reply's details in place of the table, on a narrow panel, take what the chart can spare.
-  const detail = ui.focus === "timeline" && ui.timeline.open && ui.timeline.cursor >= 0
-  const share = detail && inner.columns < 150 ? 0.3 : 0.45
-  const turns =
-    free >= 7
-      ? drawTurns(
-          frame,
-          inner,
-          y + 1,
-          Math.min(20, Math.max(detail ? 5 : 7, Math.floor(free * share))),
-          model,
-        ) + 1
-      : 0
-  // Under the timeline, the replies themselves, a line each; else the recent runs.
-  const replies = drawReplies(frame, inner, y + 1 + turns, bottom - 3 - y - turns, model)
+    : ""
+  if (session) {
+    text(frame, inner.x, bottom - 2, session, { fg: MUTED }, inner)
+  }
+  // An agent's work as a trace, as tall as it needs, and the replies under it taking the rest,
+  // down to the session's line when there is one.
+  const end = bottom - (session ? 2 : 1)
+  const free = end - y
+  const turns = free >= 9 ? drawTurns(frame, inner, y, free - 4, model) + 1 : 0
+  // Under the trace, the replies themselves, a line each; else the recent runs.
+  const replies = drawReplies(frame, inner, y + turns, end - y - turns, model)
   if (!replies) {
-    drawActivity(frame, inner, y + 1 + turns, bottom - 3 - y - turns)
+    drawActivity(frame, inner, y + turns, end - y - turns)
   }
   const meta = [
     model.engine === "llama.cpp" && model.build ? `llama.cpp ${model.build}` : "",

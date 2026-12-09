@@ -1,0 +1,4 @@
+/notes-db	0			5432>5432/tcp 
+/web	0	40	30s	8080>80/tcp 8080>80/tcp 
+/worker	14			
+/queue	3			

@@ -5,8 +5,10 @@ import { ompNames } from "./omp.ts"
 
 // What an agent session asks of a model, turn by turn. omp writes each model reply to its session
 // file when it finishes: how long it took, how long until the first token, how many tokens it
-// read and wrote. It writes a compaction there too, when it squeezes the conversation to fit. The
-// numbers sit after the conversation on each line and are read from there; the conversation never is.
+// read and wrote. It writes a compaction there too, when it squeezes the conversation to fit, and
+// each tool it runs: a start, then the result. The numbers sit after the conversation on each line
+// and are read from there; a tool's name and id, and a message's role, sit before it and are read
+// from the line's head. The conversation, a tool's arguments and its output never are.
 
 /** One reply from the model: when it finished, how long it took, and how full the context was. */
 interface Turn {
@@ -42,7 +44,19 @@ interface Compaction {
   after: number
 }
 
-/** One agent session's work: its turns and compactions, newest last. */
+/**
+ * A tool the agent ran between two replies: its name and call id, when omp started it and when
+ * its result came back (0 while it's still running), and whether it failed.
+ */
+interface ToolRun {
+  id: string
+  name: string
+  start: number
+  end: number
+  error: boolean
+}
+
+/** One agent session's work: its turns, compactions, tool runs and the person's messages, newest last. */
 interface AgentWork {
   pid: number
   /** As the models panel names the caller: "omp · title". */
@@ -54,6 +68,9 @@ interface AgentWork {
   started: number
   turns: Turn[]
   compactions: Compaction[]
+  tools: ToolRun[]
+  /** When the person sent a message: the times only. */
+  asks: number[]
   /** Every compaction in the session, not only the recent ones read. */
   compacted: number
   size: number
@@ -79,6 +96,19 @@ const EPOCH = /"compactionEpoch":(\d+)/
 const STAMP = /^\{"type":"compaction"[^\n]*?"timestamp":"([^"]+)"/
 const BEFORE = /"tokensBefore":(\d+)/
 const AFTER = /"tokensAfter":(\d+)/
+// A tool run's start: omp's record begins with the call's id, the tool's name and when it began,
+// before the arguments, so they're read from the line's start; the rest of it never is.
+const TOOL_START =
+  /^\{"type":"custom","customType":"tool_execution_start","data":\{"toolCallId":"([\w.:|+/=-]{1,120})","toolName":"([\w.:-]{1,40})","startedAt":"([\d:.TZ-]{10,30})"/
+// A message's role sits after its id, parent and time, before anything said: found within the head.
+const HEAD = 400
+const ROLE =
+  /^"message":\{"role":"(\w{1,20})"(?:,"toolCallId":"([\w.:|+/=-]{1,120})","toolName":"([\w.:-]{1,40})")?/
+// A tool's result and a person's message end with their own flags and time, after the content.
+// omp may add a short flag or number after them, like when it pruned the output: allowed, and skipped.
+const RESULT_END =
+  /"isError":(true|false)(?:,"\w{1,20}":(?:\d{1,15}|true|false|null))*?,"timestamp":(\d{1,15})(?:,"\w{1,20}":(?:\d{1,15}|true|false|null)){0,4}\}\}\s*$/
+const ASK_END = /"timestamp":(\d{1,15})(?:,"\w{1,20}":(?:\d{1,15}|true|false|null)){0,4}\}\}\s*$/
 const STARTED = /(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z_[^/]*\.jsonl$/
 
 /** A model reply's numbers from its line, or undefined when the line isn't one. */
@@ -144,6 +174,41 @@ function compactionOf(line: string) {
   return compaction
 }
 
+/** A tool run's start from its line: its id, name and time; undefined when the line isn't one. */
+function toolStartOf(line: string) {
+  const match = line.match(TOOL_START)
+  const start = Date.parse(match?.[3] ?? "")
+  if (!match || !start) {
+    return undefined
+  }
+  const tool: ToolRun = { id: match[1] ?? "", name: match[2] ?? "", start, end: 0, error: false }
+  return tool
+}
+
+/**
+ * What a message line says without its content: its role, a tool result's call id and name, and
+ * from the line's end, its time and whether the tool failed. Undefined when it isn't a message.
+ */
+function messageOf(line: string) {
+  if (!line.startsWith('{"type":"message"')) {
+    return undefined
+  }
+  const at = line.slice(0, HEAD).indexOf('"message":{"role":"')
+  const role = at >= 0 ? line.slice(at, at + 200).match(ROLE) : null
+  if (!role) {
+    return undefined
+  }
+  const result = role[1] === "toolResult" ? line.match(RESULT_END) : null
+  const ask = role[1] === "user" ? line.match(ASK_END) : null
+  return {
+    role: role[1] ?? "",
+    id: role[2] ?? "",
+    name: role[3] ?? "",
+    at: Number(result?.[2] ?? ask?.[1] ?? 0),
+    error: result?.[1] === "true",
+  }
+}
+
 /** When a session began, from its file's name: 2026-12-09T17-15-22-543Z_<id>.jsonl. */
 function startedOf(path: string) {
   const match = path.match(STARTED)
@@ -154,6 +219,9 @@ function startedOf(path: string) {
 function readWork(work: AgentWork, tail: string) {
   const turns: Turn[] = []
   const compactions: Compaction[] = []
+  const tools: ToolRun[] = []
+  const running = new Map<string, ToolRun>()
+  const asks: number[] = []
   for (const line of tail.split("\n")) {
     const turn = turnOf(line)
     if (turn) {
@@ -164,10 +232,30 @@ function readWork(work: AgentWork, tail: string) {
     const compaction = compactionOf(line)
     if (compaction) {
       compactions.push(compaction)
+      continue
+    }
+    const start = toolStartOf(line)
+    if (start) {
+      tools.push(start)
+      running.set(start.id, start)
+      continue
+    }
+    const message = messageOf(line)
+    if (message?.role === "toolResult" && message.at) {
+      const tool = running.get(message.id)
+      if (tool) {
+        tool.end = Math.max(tool.start, message.at)
+        tool.error = message.error
+        running.delete(message.id)
+      }
+    } else if (message?.role === "user" && message.at) {
+      asks.push(message.at)
     }
   }
   work.turns = turns.slice(-KEEP)
   work.compactions = compactions.slice(-KEEP)
+  work.tools = tools.slice(-KEEP * 4)
+  work.asks = asks.slice(-KEEP)
 }
 
 /** Each omp session macpulse has seen calling a model: read again whenever its file grows. */
@@ -193,6 +281,8 @@ async function sampleTurns() {
           started: startedOf(session.path),
           turns: [],
           compactions: [],
+          tools: [],
+          asks: [],
           compacted: 0,
           size: -1,
         }
@@ -248,6 +338,75 @@ function worksOf(model: LocalModel) {
     })
 }
 
+/** When a reply began: its end less its time; a stopped one began when it ended. */
+function beginOf(turn: Turn) {
+  return turn.end - turn.ms
+}
+
+/** What happened after a reply until the model was asked again. */
+interface After {
+  /** The tools run in between, in the order they started. */
+  tools: ToolRun[]
+  /** How long tools were running, overlapping runs counted once. */
+  toolMs: number
+  /** Time that was neither the model nor a tool: the agent's own, or waiting on the person; -1 when not known yet. */
+  gap: number
+  /** When the model was asked again, 0 when it hasn't been. */
+  next: number
+  error: boolean
+}
+
+/**
+ * What came after a reply: the tools that started from its end until the next reply began, how
+ * long they ran, and the rest of that time. `until` stands in for the next reply while the model
+ * is working on it now; 0 leaves the gap unknown.
+ */
+function afterOf(work: AgentWork, turn: Turn, until = 0) {
+  let next = 0
+  for (const one of work.turns) {
+    const begin = beginOf(one)
+    if (one.end > turn.end && (!next || begin < next)) {
+      next = Math.max(turn.end, begin)
+    }
+  }
+  const stop = next || until || now()
+  const tools = work.tools.filter((tool) => tool.start >= turn.end - 1000 && tool.start < stop)
+  let toolMs = 0
+  let reach = 0
+  for (const tool of tools) {
+    const from = Math.max(tool.start, reach)
+    const to = Math.min(stop, tool.end || now())
+    if (to > from) {
+      toolMs += to - from
+      reach = to
+    }
+  }
+  const after: After = {
+    tools,
+    toolMs,
+    gap: next || until ? Math.max(0, (next || until) - turn.end - toolMs) : -1,
+    next,
+    error: tools.some((tool) => tool.error),
+  }
+  return after
+}
+
+/**
+ * Where this session compacts its conversation: the median of the sizes it compacted at, once it
+ * has done so twice. omp compacts at a threshold of its own, well under the model's window; 0
+ * when it can't be told yet.
+ */
+function triggerOf(work: AgentWork) {
+  if (work.compactions.length < 2) {
+    return 0
+  }
+  const sizes = work.compactions.map((one) => one.before).toSorted((a, b) => a - b)
+  const middle = Math.floor(sizes.length / 2)
+  return sizes.length % 2
+    ? (sizes[middle] ?? 0)
+    : ((sizes[middle - 1] ?? 0) + (sizes[middle] ?? 0)) / 2
+}
+
 /** A turn's writing speed in tokens a second, 0 when it isn't known. */
 function turnRate(turn: Turn) {
   const writing = (turn.ms - turn.ttft) / 1000
@@ -261,12 +420,19 @@ function sinceLast(work: AgentWork) {
 }
 
 export {
+  type After,
+  afterOf,
   type AgentWork,
+  beginOf,
   type Compaction,
   compactionOf,
+  messageOf,
   sampleTurns,
   sinceLast,
   startedOf,
+  toolStartOf,
+  type ToolRun,
+  triggerOf,
   type Turn,
   turnOf,
   turnRate,

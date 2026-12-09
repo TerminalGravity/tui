@@ -227,19 +227,18 @@ test("MACPULSE_FPS sets the frame rate, kept between 5 and 60", () => {
 
 test("the listed apps, the rest and the system line add up to used memory", () => {
   const lines = appsPanel(screen("2"))
-  // Sorted by memory, what isn't listed is the quiet apps.
-  const unlisted = state.procs.filter(quiet)
-  const unlistedMemory = unlisted.reduce((sum, app) => sum + app.memory, 0)
-  const listedMemory = state.procs
-    .filter((app) => !quiet(app))
-    .reduce((sum, app) => sum + app.memory, 0)
-  const more = lines.findIndex((line) =>
-    line.startsWith(`│+${unlisted.length} more · ${bytes(unlistedMemory)} `),
-  )
-  assert.ok(more > 0, "the more line counts what isn't listed")
-  const rest = state.mem.used - listedMemory - unlistedMemory
+  // Quiet apps fill the rows the busy ones leave; what's still unlisted is the rest of them.
+  const listed = (name: string) =>
+    lines.some((line) => new RegExp(`^│ . (└ )?${name}( |$)`).test(line))
+  const unlisted = state.procs.filter((app) => quiet(app) && !listed(app.name))
+  assert.ok(unlisted.length < state.procs.filter(quiet).length, "some quiet apps fill the room")
+  const appsMemory = state.procs.reduce((sum, app) => sum + app.memory, 0)
+  // With every app listed, there's no more line, only the system line.
+  assert.equal(unlisted.length, 0, "every quiet app fits on the demo's who page")
+  assert.ok(!lines.some((line) => line.startsWith("│+")))
+  const rest = state.mem.used - appsMemory
   assert.ok(rest > 0, `rest ${rest}`)
-  assert.ok(lines[more + 1]?.startsWith(`│system & wired · ~${bytes(rest)} `), lines[more + 1])
+  assert.ok(lines.some((line) => line.startsWith(`│system & wired · ~${bytes(rest)} `)))
   // 44.0 GB used: 30 GB of apps and 14 GB the apps don't account for.
   assert.equal(bytes(state.mem.used), "44.0 GB")
   assert.equal(bytes(rest), "14.0 GB")

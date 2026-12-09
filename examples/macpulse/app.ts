@@ -1,5 +1,6 @@
 import { createTestApp, runApp } from "../../packages/tui/src/index.ts"
 import { FIXTURE } from "./core/fixture.ts"
+import { loadHistory, saveHistory } from "./core/history.ts"
 import { run } from "./core/io.ts"
 import { advance, every } from "./core/scheduler.ts"
 import { sampleCloud, SHOW_CLOUD } from "./sources/cloud.ts"
@@ -37,6 +38,16 @@ const FPS = fpsOf(process.env.MACPULSE_FPS)
 /** Starts every sampler, in the order they first run. */
 function start() {
   void readInfo()
+  loadHistory()
+  // every() runs at once, and what was just loaded needs no saving.
+  let first = true
+  every(30000, () => {
+    if (!first) {
+      saveHistory()
+    }
+    first = false
+  })
+  process.on("exit", saveHistory)
   every(1000, () => {
     sampleCpu()
     return Promise.all([sampleGpu(), sampleMemory(), sampleNetwork()])

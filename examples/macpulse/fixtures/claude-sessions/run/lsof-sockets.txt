@@ -1,0 +1,10 @@
+p6021
+f9
+n/tmp/cc-socks/6021.sock
+f11
+n/tmp/cc-daemon-501/f00d/rv/a1b2c3d4.sock
+p6031
+f9
+n/tmp/cc-socks/6031.sock
+f11
+n/tmp/cc-daemon-501/f00d/rv/c3d4e5f6.sock

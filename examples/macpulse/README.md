@@ -55,6 +55,7 @@ Sources sample the Mac and write what they find into shared state. Panels read t
 - `host.ts` gives the host's name, home folder, chip, memory, uptime, load and CPU times.
 - `scheduler.ts` runs samplers on intervals; in a fixture, `advance()` steps them.
 - `state.ts` holds the machine's facts, the sampled readings and their histories.
+- `history.ts` saves the histories to `~/.local/share/macpulse/history.txt` (or `$MACPULSE_HOME`) every 30 seconds and on exit, and loads them at start when they're under ten minutes old, so the charts aren't empty after a launch.
 - `format.ts` formats bytes, durations, token counts and dates, and parses JSON.
 - `theme.ts` holds the colors.
 

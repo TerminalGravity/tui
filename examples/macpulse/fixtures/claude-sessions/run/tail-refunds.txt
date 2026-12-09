@@ -1,0 +1,5 @@
+{"parentUuid":null,"isSidechain":false,"promptId":"p-1","type":"user","message":{"role":"user","content":"(a made-up prompt)"},"uuid":"u5","timestamp":"2026-06-11T13:51:00.000Z","permissionMode":"default","sessionId":"s"}
+{"type":"api-request","sessionId":"s","id":"r1","timestamp":"2026-06-11T13:51:00.100Z","version":"9.1.0"}
+{"parentUuid":"b","isSidechain":false,"message":{"model":"claude-demo","id":"msg_1","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_r1","name":"AskUserQuestion","input":{"note":"(made-up input)"}}],"stop_reason":"tool_use"},"requestId":"req_1","type":"assistant","uuid":"a6","timestamp":"2026-06-11T13:52:00.000Z","sessionId":"s"}
+{"type":"data-flow-records","v":1,"sessionId":"s","records":[]}
+{"type":"custom-title","customTitle":"Refund rounding","sessionId":"s"}

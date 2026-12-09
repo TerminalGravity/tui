@@ -1,6 +1,6 @@
 import { type Color, type Frame, type Rect, text } from "../../../packages/tui/src/index.ts"
 import { localTime, now } from "../core/clock.ts"
-import { duration, pad } from "../core/format.ts"
+import { compactDuration, pad } from "../core/format.ts"
 import { info } from "../core/state.ts"
 import { AMBER, BLUE, GREEN, hexColor, MUTED, TEAL, TEXT } from "../core/theme.ts"
 import { focus } from "../sources/focus.ts"
@@ -29,18 +29,15 @@ function drawHeader(frame: Frame, rect: Rect) {
   if (CHANNEL) {
     x = text(frame, x + 1, rect.y, CHANNEL.label, { fg: CHANNEL.color }, rect)
   }
-  const parts = [
-    info.host,
-    info.model,
-    info.chip,
-    info.macos ? `macOS ${info.macos} (${info.build})` : "",
-  ].filter(Boolean)
+  const parts = [info.host, info.model, info.chip, info.macos ? `macOS ${info.macos}` : ""].filter(
+    Boolean,
+  )
   x = text(frame, x + 2, rect.y, parts.join(" · "), { fg: MUTED }, rect)
   const time = now()
-  const uptime = `up ${duration(time / 1000 - info.boot)}`
+  const uptime = `up ${compactDuration(time / 1000 - info.boot)}`
   const local = localTime(time)
-  const hhmmss = `${pad(local.hours)}:${pad(local.minutes)}:${pad(local.seconds)}`
-  const right = `${uptime}  ${hhmmss} `
+  const clock = `${pad(local.hours)}:${pad(local.minutes)}`
+  const right = `${uptime}  ${clock} `
   // What has your attention: the app in front.
   const front = focus.app === "away" ? "away · screen locked" : focus.app ? `▸ in ${focus.app}` : ""
   const frontX = rect.x + rect.columns - right.length - front.length - 3
@@ -50,14 +47,7 @@ function drawHeader(frame: Frame, rect: Rect) {
   if (rect.columns - right.length > x + 2) {
     const y = rect.y
     text(frame, rect.x + rect.columns - right.length, y, uptime, { fg: GREEN }, rect)
-    text(
-      frame,
-      rect.x + rect.columns - hhmmss.length - 1,
-      y,
-      hhmmss,
-      { fg: TEXT, bold: true },
-      rect,
-    )
+    text(frame, rect.x + rect.columns - clock.length - 1, y, clock, { fg: TEXT, bold: true }, rect)
   }
 }
 

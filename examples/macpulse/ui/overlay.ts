@@ -28,7 +28,7 @@ const HELP: [string, string][] = [
   ["", "replies · 1"],
   ["↑↓ ←→", "pick a reply or compaction; home end; the wheel"],
   ["click", "pick it on the table, a lane or the chart"],
-  ["⏎  2×click", "its details: timing, tokens, cache, context"],
+  ["⏎  2×click", "its details: timing, tokens, context, tools, the gap after"],
   ["esc", "close the details, then let go of it"],
 ]
 

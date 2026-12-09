@@ -9,7 +9,8 @@ import {
   truncate,
   widthOf,
 } from "../../../packages/tui/src/index.ts"
-import { bytes } from "../core/format.ts"
+import { now } from "../core/clock.ts"
+import { bytes, compactDuration } from "../core/format.ts"
 import { type AppUsage, info, state } from "../core/state.ts"
 import { AMBER, BLUE, FAINT, GREEN, MUTED, PINK, RED, TEAL, TEXT, VIOLET } from "../core/theme.ts"
 import { inside, ui } from "../core/ui.ts"
@@ -20,6 +21,15 @@ import { daemonPurpose } from "../sources/daemons.ts"
 import { focus } from "../sources/focus.ts"
 import { quiet, quitWorthy } from "../sources/processes.ts"
 import { type BrowserGroup, browsers, sessionNames } from "../sources/tracing/browsers.ts"
+import {
+  type ClaudeSession,
+  claudeOf,
+  claudeState,
+  claudeStateText,
+  toolName,
+} from "../sources/tracing/claude.ts"
+import { jobs } from "../sources/tracing/jobs.ts"
+import { ompNames } from "../sources/tracing/omp.ts"
 import { agentSessions, type SessionGroup, sessionCount } from "../sources/tracing/sessions.ts"
 import { panel } from "./widgets.ts"
 
@@ -112,8 +122,86 @@ function calledModel(name: string) {
   return ""
 }
 
+/** A project's label: a background session waiting to be claimed is a pre-warmed one. */
+function projectName(project: string) {
+  return project === "spare" ? "idle (pre-warmed)" : project || "unknown folder"
+}
+
+/** The colour of a Claude Code session's state. */
+function stateColor(phase: string) {
+  return phase === "working"
+    ? GREEN
+    : phase === "thinking"
+      ? VIOLET
+      : phase === "waiting"
+        ? AMBER
+        : FAINT
+}
+
+/** The first title among an omp project's sessions, "" without one. */
+function ompTitleOf(pids: number[]) {
+  for (const pid of pids) {
+    const title = ompNames.get(pid)?.title
+    if (title) {
+      return title
+    }
+  }
+  return ""
+}
+
+/** What a project row says at its right: its liveliest Claude session's state, or omp's title. */
+function projectNote(app: AppUsage, agent: SessionGroup) {
+  const out: { note: string; color: Color } = { note: "", color: FAINT }
+  if (agent.project === "spare") {
+    return out
+  }
+  if (app.name === "omp") {
+    const title = ompTitleOf(agent.pids ?? [])
+    out.note = title ? `“${title}”` : ""
+    out.color = MUTED
+    return out
+  }
+  const top = claudeOf(agent.pids ?? [])[0]
+  out.note = claudeStateText(top)
+  out.color = stateColor(claudeState(top).state)
+  return out
+}
+
+// A daemon's gloss, like "draws every window on screen", is said while its row is new and then
+// left to the details.
+const GLOSS_FOR = 60_000
+const glossSeen = new Map<string, number>()
+
+function glossFresh(name: string) {
+  const at = now()
+  const first = glossSeen.get(name) ?? at
+  glossSeen.set(name, first)
+  return at - first < GLOSS_FOR
+}
+
 /** Every line the panel lists, in sections: the agents, the containers, then the apps. */
-function whoRows(agents: AppUsage[], apps: AppUsage[], hosts: AppUsage[], room: number) {
+function whoRows(
+  agents: AppUsage[],
+  apps: AppUsage[],
+  hosts: AppUsage[],
+  room: number,
+  spare: AppUsage[] = [],
+) {
+  const rows = sectionRows(agents, apps, hosts, room)
+  // Blank rows go to the quieter apps, keeping the last row for what no app accounts for.
+  for (const app of spare) {
+    if (rows.length >= room - 1) {
+      break
+    }
+    if (!rows.some((line) => line.kind === "header" && line.label === "APPS")) {
+      rows.push({ ...row("header", NOBODY), label: "APPS" })
+    }
+    rows.push(row("app", app))
+  }
+  return rows
+}
+
+function sectionRows(agents: AppUsage[], apps: AppUsage[], hosts: AppUsage[], room: number) {
   const rows: WhoRow[] = []
   if (agents.length) {
     rows.push({ ...row("header", NOBODY), label: "AGENTS" })
@@ -145,11 +233,11 @@ function whoRows(agents: AppUsage[], apps: AppUsage[], hosts: AppUsage[], room: 
       rows.push({
         ...row("fold", app, app.name),
         folded,
-        label: `${folded.length} more · ${folded.map((one) => one.project || "?").join(", ")}`,
+        label: `${folded.length} more · ${folded.map((one) => (one.project ? projectName(one.project) : "?")).join(", ")}`,
       })
     }
   }
-  const running = containers.running
+  const running = [...containers.running, ...containers.looping]
   if (running.length) {
     rows.push({ ...row("header", NOBODY), label: "CONTAINERS" })
     const open = ui.who.unfolded.has("Docker VM")
@@ -343,7 +431,13 @@ function drawProcesses(frame: Frame, rect: Rect) {
   const drawer = drawerRows && bottom - drawerRows - y >= 4 ? drawerRows : 0
   const end = bottom - drawer
   const room = Math.max(0, end - y - 1)
-  const rows = whoRows(agents, [...modelApps, ...hosts, ...others], hosts, room)
+  const quietApps =
+    state.sortBy === "gpu"
+      ? []
+      : state.procs
+          .filter((app) => !app.model && quiet(app) && !isAgent(app) && !hosted(app))
+          .toSorted((a, b) => sortKey(b) - sortKey(a) || b.memory - a.memory)
+  const rows = whoRows(agents, [...modelApps, ...hosts, ...others], hosts, room, quietApps)
 
   // What the apps don't account for of used memory gets the last row, when the list leaves one.
   let appsMemory = 0
@@ -482,11 +576,18 @@ function drawProcesses(frame: Frame, rect: Rect) {
       }
       const count = agent ? sessionCount(agent) : ""
       const suffix = count ? ` · ${count}` : ""
-      const label = agent ? `└ ${agent.project || "unknown folder"}` : `▸ ${line.label}`
-      const width = Math.max(4, nameWidth - 2)
+      const label = agent ? `└ ${projectName(agent.project)}` : `▸ ${line.label}`
+      const { note, color } = agent ? projectNote(app, agent) : { note: "", color: FAINT as Color }
+      // The state goes at the right of the name's room, when the name keeps 12 cells beside it.
+      const fits = note && nameWidth - 2 - widthOf(note) - 1 >= 12
+      const noteWidth = fits ? widthOf(note) + 1 : 0
+      const width = Math.max(4, nameWidth - 2 - noteWidth)
       const name = truncate(label, agent ? Math.max(4, width - widthOf(suffix)) : width)
       const after = text(frame, nameX + 2, y, name, { fg: agent ? TEXT : MUTED, bg }, nameArea)
       text(frame, after, y, suffix, { fg: agent?.background ? AMBER : FAINT, bg }, nameArea)
+      if (fits) {
+        text(frame, memX - noteWidth - 1, y, note, { fg: color, bg }, nameArea)
+      }
       if (memory || cpu || gpu) {
         drawColumns(memory, gpu, cpu, memory / total > 0.1 ? AMBER : BLUE, false)
       }
@@ -506,10 +607,20 @@ function drawProcesses(frame: Frame, rect: Rect) {
       continue
     }
     if (container) {
+      const stats = containers.stats.get(container.name)
+      const restarts = stats && stats.restarts > 0 ? ` · ↻${stats.restarts}` : ""
+      const ports = stats?.ports.length ? ` · :${stats.ports.join(" :")}` : ""
       const status = ` · ${container.status}`
       const name = truncate(container.name, Math.max(4, nameWidth - status.length))
-      const after = text(frame, nameX, y, name, { fg: TEXT, bg }, nameArea)
-      text(frame, after, y, status, { fg: container.healthy ? FAINT : AMBER, bg }, nameArea)
+      let after = text(frame, nameX, y, name, { fg: TEXT, bg }, nameArea)
+      after = text(frame, after, y, status, { fg: container.healthy ? FAINT : AMBER, bg }, nameArea)
+      after = text(frame, after, y, restarts, { fg: AMBER, bg }, nameArea)
+      if (after + widthOf(ports) <= memX - 1) {
+        text(frame, after, y, ports, { fg: FAINT, bg }, nameArea)
+      }
+      if (stats && (stats.memory || stats.cpu)) {
+        drawColumns(stats.memory, 0, stats.cpu, stats.memory / total > 0.1 ? AMBER : BLUE, false)
+      }
       y++
       continue
     }
@@ -604,7 +715,7 @@ function drawProcesses(frame: Frame, rect: Rect) {
     const purpose = daemonPurpose(app.name)
     if (app.name === "Docker VM" && containers.note && left >= 6) {
       text(frame, tail, y, truncate(` · ${containers.note}`, left), { fg: AMBER, bg }, nameArea)
-    } else if (purpose && app.cpu >= 10 && left >= 8) {
+    } else if (purpose && app.cpu >= 10 && left >= 8 && glossFresh(app.name)) {
       text(
         frame,
         tail,
@@ -637,7 +748,9 @@ function drawProcesses(frame: Frame, rect: Rect) {
 
   // Everything not listed, counted and added up the same way, and how many rows are below.
   const more = `+${state.procs.length - shownApps} more · ${bytes(appsMemory - shownMemory)}`
-  text(frame, inner.x, moreY, more, { fg: FAINT }, inner)
+  if (state.procs.length > shownApps) {
+    text(frame, inner.x, moreY, more, { fg: FAINT }, inner)
+  }
   let below = 0
   for (let at = last; at < rows.length; at++) {
     const line = rows[at]
@@ -695,8 +808,20 @@ function drawDetails(frame: Frame, area: Rect, line: WhoRow, rule = true) {
   }
   const { app, agent, group, container } = line
   if (container) {
+    const stats = containers.stats.get(container.name)
     field("container", container.name)
     field("status", container.status, container.healthy ? TEXT : AMBER)
+    if (stats?.failing) {
+      field("health", `failing ${compactDuration(stats.failing)}`, AMBER)
+    }
+    if (stats && (stats.memory || stats.cpu)) {
+      field("uses", `${bytes(stats.memory)} · cpu ${stats.cpu.toFixed(0)}%`)
+    }
+    if (stats && stats.restarts >= 0) {
+      field("restarts", `${stats.restarts}`, stats.restarts ? AMBER : TEXT)
+    }
+    field("ports", stats?.ports.join(", ") ?? "")
+    field("started by", jobs.get(container.name)?.by ?? "")
     field("runs in", "Docker VM")
     return
   }
@@ -706,7 +831,7 @@ function drawDetails(frame: Frame, area: Rect, line: WhoRow, rule = true) {
     return
   }
   if (agent) {
-    field("project", agent.project || "unknown folder")
+    field("project", projectName(agent.project))
     field("agent", app.name)
     field(
       "sessions",
@@ -715,6 +840,27 @@ function drawDetails(frame: Frame, area: Rect, line: WhoRow, rule = true) {
     field("processes", `${agent.count}`)
     field("uses", usage(agent.memory, agent.cpu, agent.gpu))
     field("calls", calledModel(app.name) ? `→ ${calledModel(app.name)}` : "", PINK)
+    if (app.name === "omp") {
+      field("title", ompTitleOf(agent.pids ?? []))
+    }
+    const sessions = app.name === "claude" ? claudeOf(agent.pids ?? []) : []
+    if (sessions.length === 1 && sessions[0]) {
+      claudeFields(field, sessions[0])
+    } else {
+      for (const session of sessions) {
+        if (!session.path && session.how !== "spare") {
+          field("session", "no transcript found", FAINT)
+          continue
+        }
+        const title = session.title ? ` · ${session.title}` : ""
+        const last = session.last ? ` · last ${since(session.last)}` : ""
+        field(
+          "session",
+          `${claudeStateText(session)}${last}${title}`,
+          stateColor(claudeState(session).state),
+        )
+      }
+    }
     return
   }
   if (group) {
@@ -744,7 +890,31 @@ function drawDetails(frame: Frame, area: Rect, line: WhoRow, rule = true) {
       `${sessions.sessions} in ${sessions.groups.length} project${sessions.groups.length === 1 ? "" : "s"}`,
     )
   }
+  field("does", daemonPurpose(app.name), MUTED)
   field("bundle", app.bundle)
+}
+
+/** How long ago `ms` was, short. */
+function since(ms: number) {
+  return compactDuration(Math.max(0, (now() - ms) / 1000))
+}
+
+/** One Claude Code session's fields: its state, title, tool in progress, last record and transcript. */
+function claudeFields(
+  field: (name: string, value: string, color?: Color) => void,
+  session: ClaudeSession,
+) {
+  const current = claudeState(session)
+  field("state", claudeStateText(session), stateColor(current.state))
+  field("title", session.title)
+  if (current.tool) {
+    field("tool", `${toolName(current.tool)} · ${since(current.since)}`)
+  }
+  field("last", session.last ? `${since(session.last)} ago` : "")
+  if (session.path) {
+    const how = session.how === "socket" ? "by its session id" : "newest in its folder"
+    field("log", `written ${since(session.modified)} ago · found ${how}`, FAINT)
+  }
 }
 
 /** Whether the page draws the selected row's details beside the list, and which row that is. */

@@ -1,5 +1,5 @@
 [
-  ' ◉ macpulse  studio-mac · MacBook Pro · Apple M4 Max · macOS 26.1 (25B78)                                                                                  ▸ in Tern Notes   up 3d 4h 00m 06s  15:00:06',
+  ' ◉ macpulse  studio-mac · MacBook Pro · Apple M4 Max · macOS 26.1                                                                                                     ▸ in Tern Notes   up 3d 4h  15:00',
   ' ▲ chip throttling for heat',
   '   → demo-coder-14b at 74% GPU for eval-batch (Bench Runner) via Unsloth Studio ×2 · give it air, or High Power Mode to let the fans run                                                      x dismiss',
   '▌ ◦ nothing generating · 2 models loaded: demo-coder-14b, demo-chat:3b',
@@ -10,7 +10,7 @@
   '│ ● demo-chat:3b                                                                                                                                                              Ollama   2 GB  idle      │',
   '│──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│',
   '│Q4_K_M · 8.4 GB on disk · llama.cpp via Unsloth Studio                                                                                                                                                │',
-  '│ctx 32K · KV q8_0 · flash-attn · up 2h 14m                                                                                                                                                            │',
+  '│window 32K · KV q8_0 · flash-attn · up 2h 14m                                                                                                                                                         │',
   '│connected eval-batch (Bench Runner) via Unsloth Studio ×2, eval-slow (Bench Runner) via Unsloth Studio, Tern Notes                                                                                    │',
   '│▶ eval-batch · started by Bench Runner at 13:05                                                                                                                                                       │',
   '│  █████████████████████████████████████▍░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 175/786 · 22% · ~2h 2m left│',
@@ -31,9 +31,9 @@
   '│slot 0   ███████████████████████████████████████████████████████████████████▊░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 6.5K/16K +372 out│',
   '│slot 1   ██████████████████████████████████████████████████████████████████████████████████████████████████▏░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 9.4K/16K 80% read│',
   '│                                                                                                                                                                                                      │',
-  '│                                                                                                                                                                                                      │',
   '│recent                                                                                                                                                                                                │',
   '│15:00  demo-coder-14b for eval-batch (Bench Runner)  3s so far                                                                                                                                        │',
+  '│                                                                                                                                                                                                      │',
   '│                                                                                                                                                                                                      │',
   '│                                                                                                                                                                                                      │',
   '│                                                                                                                                                                                                      │',
@@ -52,7 +52,7 @@
   '│session 824K in · 48.2K out · 2 requests running, 1 queued                                                                                                                                            │',
   '│llama.cpp b6512 · 127.0.0.1:8081 · 17.5 GB rss · pid 2201                                                                                                                                             │',
   '╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯',
-  'CPU 47% ▄▄▄▄▄▄  GPU 81% ▆▆▆▆▆▆  mem 44/64 swap 2.1G  81° fans 40%  19W  ↓2.4M ↑310K  670G free',
-  'cores ▂▂▂▂▇▆▇▅▅▆▄▄▅▃  load 7.8 6.4 6.0  gpu wired 28G  compressed 2.9G  pressure normal  throttling  battery 82% charging  total ↓45G ↑2.9G',
+  'CPU 47% ▄▄▄▄▄▄  GPU 85% ▆▆▇▇▇▇  mem 44/64 GB  81° fans 40%  ↓2.4M/s ↑310K/s  669.6 GB free',
+  'load 7.8 6.4 6.0  pressure normal  swap 2.1 GB  gpu wired 28.0 GB  throttling  battery 82% charging',
   '  1 work   2 who   3 machine   9 aura    ? help   tab focus   p pause   q quit   x dismiss                                                                            ↑↓ model   ⏎ replies   u unload'
 ]

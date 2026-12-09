@@ -57,6 +57,38 @@ function callerName(pid: number, server: string) {
   return !owner || owner === "WebKit" ? app : owner === server ? `${owner} window` : owner
 }
 
+// Agents open a connection for each request and close it after: a caller seen this recently
+// still counts, so a request that just ended doesn't read as no one connected. Callers are kept
+// by process, so one renamed since, like Docker once its containers are read, isn't counted twice.
+const LINGER = 10_000
+
+type Callers = Map<number, Map<string, number>>
+
+const lastSeen = new Map<string, Map<number, { names: Map<string, number>; at: number }>>()
+
+/**
+ * A model's callers by name, from what each process was seen calling: now, or in the last ten
+ * seconds when it has no connection now. `once` is counted once however many hold it.
+ */
+function linger(id: string, current: Callers, at: number, once = "") {
+  const seen = lastSeen.get(id) ?? new Map<number, { names: Map<string, number>; at: number }>()
+  lastSeen.set(id, seen)
+  for (const [pid, names] of current) {
+    seen.set(pid, { names, at })
+  }
+  const counts = new Map<string, number>()
+  for (const [pid, entry] of seen) {
+    if (at - entry.at > LINGER) {
+      seen.delete(pid)
+      continue
+    }
+    for (const [name, count] of entry.names) {
+      counts.set(name, name === once ? 1 : (counts.get(name) ?? 0) + count)
+    }
+  }
+  return counts
+}
+
 // The containers being read, which the clients sampler leaves to finish on their own.
 const reading = { containers: Promise.resolve() }
 
@@ -66,6 +98,11 @@ const reading = { containers: Promise.resolve() }
 // its settings point at.
 async function sampleClients() {
   const ports = new Map<number, LocalModel[]>()
+  for (const id of lastSeen.keys()) {
+    if (!models.has(id)) {
+      lastSeen.delete(id)
+    }
+  }
   for (const model of models.values()) {
     const port = Number(model.endpoint.match(/:(\d+)(\/|$)/)?.[1] ?? 0)
     model.clients.clear()
@@ -115,8 +152,13 @@ async function sampleClients() {
   for (const [port, held] of ports) {
     const server = held[0]?.pid ?? 0
     const owner = [...listening].find(([, open]) => open.includes(port))?.[0] ?? server
-    const counts = new Map<string, number>()
-    const add = (who: string) => counts.set(who, (counts.get(who) ?? 0) + 1)
+    const byPid: Callers = new Map()
+    const add = (who: string, from: number) => {
+      const names = byPid.get(from) ?? new Map<string, number>()
+      byPid.set(from, names)
+      names.set(who, (names.get(who) ?? 0) + 1)
+    }
+    const watching = `${held[0]?.owner ?? ""} app`
     for (const client of new Set(callers(port, owner).map((link) => link.pid))) {
       const app = callerName(client, held[0]?.owner ?? "")
       // One hop back through an app's own server, to whoever it's serving.
@@ -126,10 +168,10 @@ async function sampleClients() {
       // The app that runs the server keeps connections open to watch it, like oMLX's menu bar
       // app: that's the app itself, once, however many it keeps.
       if (!upstream.length && app === held[0]?.owner) {
-        counts.set(`${app} app`, 1)
+        byPid.set(client, new Map([[watching, 1]]))
       } else if (!upstream.length) {
         // A client keeps a few connections open between requests: it's one caller, however many.
-        add(app)
+        add(app, client)
       }
       for (const { caller, open } of upstream) {
         const from = callerName(caller.pid, app)
@@ -143,11 +185,12 @@ async function sampleClients() {
             : from === `${app} window`
               ? from
               : `${from} via ${app}`,
+          caller.pid,
         )
       }
     }
     for (const model of held) {
-      model.clients = counts
+      model.clients = linger(model.id, byPid, now(), watching)
     }
   }
   noteActivity(now())
@@ -215,4 +258,4 @@ function isMacpulse(app: string) {
   return app === "macpulse" || app.endsWith(" · macpulse")
 }
 
-export { clientsOf, containersRead, isMacpulse, listServers, sampleClients, servers }
+export { clientsOf, containersRead, isMacpulse, linger, listServers, sampleClients, servers }

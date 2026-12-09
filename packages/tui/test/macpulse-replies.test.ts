@@ -113,7 +113,7 @@ test("↑↓, home and end move one selection, and the table, the lane and the r
 })
 
 test("the table scrolls to keep the selection in sight, saying how many are hidden", () => {
-  const app = open(120, 36)
+  const app = open(120, 30)
   app.press("tab")
   app.press("down")
   assert.ok(
@@ -146,7 +146,8 @@ test("a click on a table row selects it, and a second opens its details", () => 
   assert.ok(has(app, "prompt    system + tools: 12.4K of every prompt (6.5K tool schemas)"))
   assert.ok(has(app, "context   ▰▰▰▰▰▱▱▱▱▱ 33.0K of 64K · 50%"))
   assert.ok(has(app, "stretch   after 2 compactions · 2nd reply since the last"))
-  assert.ok(has(app, "then      ran a tool"))
+  assert.ok(has(app, "then      ran bash for 14s · ok"))
+  assert.ok(has(app, "gap       18s the agent's own, between its tools and the next call"))
   // Another row shows its own details in the open pane.
   const other = app.find(ROW("09:57:44"))
   assert.ok(other)
@@ -251,7 +252,7 @@ test("the wheel over the table moves the selection; over the timeline it zooms",
   assert.ok(has(app, "replies · 5m") || has(app, "replies · last 5m"))
 })
 
-test("the context is a light area: a coloured edge over a dim fill; the live reply pulses green", () => {
+test("the context is a light area: a coloured edge over a dim texture; the live reply pulses green", () => {
   const app = open()
   const rect = ui.rects.timeline
   const fills = new Set(["#34284d", "#4d350b", "#4d1d1f"])
@@ -261,11 +262,11 @@ test("the context is a light area: a coloured edge over a dim fill; the live rep
   for (let y = rect.y + 1; y < rect.y + rect.rows - 3; y++) {
     for (let x = rect.x; x < rect.x + rect.columns; x++) {
       const cell = app.cell(x, y)
-      fill += cell.text === "█" && fills.has(String(cell.fg)) ? 1 : 0
+      fill += cell.text === "▒" && fills.has(String(cell.fg)) ? 1 : 0
       edge += edges.has(String(cell.fg)) ? 1 : 0
     }
   }
-  assert.ok(fill > edge, `mostly dim fill (${fill}) under the edge (${edge})`)
+  assert.ok(fill > 0, `a dim texture (${fill}) under the edge (${edge})`)
   assert.ok(edge > 0)
   // The reply being written now runs to the lane's end.
   const live = app.cell(rect.x + rect.columns - 1, rect.y + rect.rows - 3)
@@ -303,6 +304,8 @@ test("two sessions on one model get a lane each, and each reply is one row, even
     started: Date.parse("2026-04-20T09:57:00.000Z"),
     turns: [madeUp("2026-04-20T09:58:10.000Z", 9000), madeUp("2026-04-20T09:59:50.000Z", 11000)],
     compactions: [],
+    tools: [],
+    asks: [],
   })
   // The first session again, under another process that was traced to the same file.
   works.set(9002, { ...first, pid: 9002 })
