@@ -1,0 +1,99 @@
+import { now } from "../../core/clock.ts"
+import { readText, run } from "../../core/io.ts"
+import { mac } from "../../core/state.ts"
+import { projectOf } from "./agents.ts"
+
+// omp, a coding agent in the terminal: each session is a process named omp. omp keeps, for each
+// terminal, its working folder and the file of the session open there, and that file's first line
+// is the title omp gave the session. Only that line is read, never the conversation after it.
+const OMP_TERMINALS = `${mac.home}/.omp/agent/terminal-sessions`
+
+// Characters that aren't text, ones that turn text around, and the icon-font glyphs omp puts
+// before a title, from Unicode's private use areas.
+function isText(point: number) {
+  return (
+    point > 0x1f &&
+    (point < 0x7f || point > 0x9f) &&
+    !(point >= 0x200e && point <= 0x200f) &&
+    !(point >= 0x202a && point <= 0x202e) &&
+    !(point >= 0x2066 && point <= 0x2069) &&
+    !(point >= 0xe000 && point <= 0xf8ff) &&
+    point < 0xf0000
+  )
+}
+
+/** What each omp session is called: pid to "omp · title", asked again every 30 seconds. */
+const ompNames = new Map<number, { name: string; at: number }>()
+
+// The title's JSON string, and what its escapes stand for. It's read without JSON.parse, so
+// nothing but the one string is taken from the line.
+const TITLE_LINE = /^\{"type":"title".*?"title":"((?:[^"\\]|\\.)*)"/
+const ESCAPED = /\\(u[0-9a-fA-F]{4}|.)/g
+
+function unescape(text: string) {
+  return text.replace(ESCAPED, (_, code: string) =>
+    code.startsWith("u") && code.length === 5
+      ? String.fromCharCode(Number.parseInt(code.slice(1), 16))
+      : code === "n" || code === "t" || code === "r"
+        ? " "
+        : code,
+  )
+}
+
+/** An omp session's title, as one short line; "" when the line isn't omp's title. */
+function ompTitle(line: string) {
+  const raw = line.match(TITLE_LINE)?.[1]
+  if (raw === undefined) {
+    return ""
+  }
+  const text = [...unescape(raw).replace(/\s+/g, " ")]
+    .filter((char) => isText(char.codePointAt(0) ?? 0))
+    .join("")
+    .replace(/ +/g, " ")
+    .trim()
+  return text.length > 48 ? `${text.slice(0, 47)}…` : text
+}
+
+async function askOmp(pids: number[]) {
+  const at = now()
+  for (const pid of ompNames.keys()) {
+    if (!pids.includes(pid)) {
+      ompNames.delete(pid)
+    }
+  }
+  const asking = pids.filter((pid) => at - (ompNames.get(pid)?.at ?? -Infinity) >= 30_000)
+  if (!asking.length) {
+    return
+  }
+  const ttys = await run("ps", ["-o", "pid=,tty=", "-p", asking.join(",")])
+  await Promise.all(
+    ttys
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/))
+      .filter(([pid, tty]) => pid && tty && /^ttys?\d+$/.test(tty))
+      .map(async ([pid = "", tty = ""]) => {
+        let pointer = ""
+        try {
+          pointer = readText(`${OMP_TERMINALS}/${tty}`)
+        } catch {
+          pointer = ""
+        }
+        const [cwd = "", file = ""] = pointer.split("\n")
+        const title = file.endsWith(".jsonl") ? ompTitle(await run("head", ["-n", "1", file])) : ""
+        const about = title || projectOf(cwd)
+        ompNames.set(Number(pid), { name: about ? `omp · ${about}` : "omp", at })
+      }),
+  )
+  for (const pid of asking) {
+    if (!ompNames.has(pid)) {
+      ompNames.set(pid, { name: "omp", at })
+    }
+  }
+}
+
+/** An omp session's name for the models panel: its title, else its project, else omp. */
+function ompName(pid: number) {
+  return ompNames.get(pid)?.name ?? "omp"
+}
+
+export { askOmp, ompName, ompTitle }

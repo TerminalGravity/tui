@@ -1,0 +1,1 @@
+{"status": "ok", "active_requests": 1, "total_completion_tokens": 55078, "avg_generation_tps": 84.4}

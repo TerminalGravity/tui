@@ -64,7 +64,14 @@ function drawActivity(frame: Frame, inner: Rect, y: number, rows: number) {
     if (run.who) {
       x = text(frame, x, row, ` for ${run.who}`, { fg: MUTED }, inner)
     }
-    text(frame, x, row, `  ${took}${run.live ? " so far" : ""}`, { fg: run.live ? GREEN : FAINT }, inner)
+    text(
+      frame,
+      x,
+      row,
+      `  ${took}${run.live ? " so far" : ""}`,
+      { fg: run.live ? GREEN : FAINT },
+      inner,
+    )
   }
 }
 
@@ -203,8 +210,8 @@ function drawModels(frame: Frame, rect: Rect) {
     model.uptime ? `up ${compactDuration(model.uptime)}` : "",
   ]
   text(frame, inner.x, y++, setup.filter(Boolean).join(" · "), { fg: FAINT }, inner)
-  // Each caller's count is its open connections, to the model or to the app server in front of it.
-  // A connection stays open between requests, so it isn't a request.
+  // A caller's count is its processes; through an app server in front of the model, like a batch
+  // job's, it's the connections it has open there.
   const users = clientsOf(model)
   label(frame, inner.x, y++, "connected", users || "no one", inner, users ? TEXT : FAINT)
   // A batch job working the model, busiest first: who started it, and how far it has got.

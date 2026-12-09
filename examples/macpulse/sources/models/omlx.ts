@@ -2,7 +2,14 @@ import { now } from "../../core/clock.ts"
 import { json } from "../../core/format.ts"
 import { act, readSecret, request, runSecret, told } from "../../core/io.ts"
 import { mac } from "../../core/state.ts"
-import { type EngineAdapter, installed, type LocalModel, models, newModel } from "./model.ts"
+import {
+  type EngineAdapter,
+  installed,
+  type LocalModel,
+  models,
+  newModel,
+  traitsOf,
+} from "./model.ts"
 
 // oMLX: its server renames itself `omlx-server`, so its arguments name no model. It says what it has
 // loaded at /v1/models/status, on the host and port in its settings, to whoever has its API key.
@@ -87,6 +94,11 @@ async function sampleOmlx() {
       last_access?: number | null
     }[]
   }>(await omlxGet(`${endpoint}/v1/models/status`, key))
+  // The server's own totals, for all its models: whether a request is running, and its average
+  // speed. They only move when a request finishes, so they can't say how fast one is going now.
+  const server = json<{ active_requests?: number; avg_generation_tps?: number }>(
+    await omlxGet(`${endpoint}/api/status`, key),
+  )
   if (!status?.models) {
     // Up but not answering, or wanting the API key: it's running, just not saying what.
     const model = models.get("omlx:") ?? newModel("omlx:", "MLX", "oMLX", "oMLX server")
@@ -110,11 +122,20 @@ async function sampleOmlx() {
     model.ctx = loaded.max_context_window ?? 0
     model.maxCtx = loaded.model_context_length ?? 0
     model.vision = loaded.engine_type === "vlm" || loaded.model_type === "vlm"
-    model.quant = loaded.id.match(/(?:^|-)(o?Q\d\w*|\d+bit|bf16|fp16|f16)(?:-|$)/i)?.[1] ?? ""
-    model.params =
-      loaded.id.match(/(?:^|-)(\d+(?:\.\d+)?B(?:-A\d+(?:\.\d+)?B)?)(?:-|$)/i)?.[1] ?? ""
+    const traits = traitsOf(loaded.id)
+    model.quant = traits.quant
+    model.params = traits.params
     model.kind = loaded.engine_type === "embedding" ? "embeddings" : ""
-    model.status = loaded.is_loading ? "loading" : model.cpu > 15 ? "busy" : "idle"
+    const alone = status.models.filter((one) => one.loaded || one.is_loading).length === 1
+    const running = alone && server?.active_requests !== undefined
+    model.status = loaded.is_loading
+      ? "loading"
+      : (running ? (server?.active_requests ?? 0) > 0 : model.cpu > 15)
+        ? "busy"
+        : "idle"
+    if (alone && server?.avg_generation_tps) {
+      model.lastRate = server.avg_generation_tps
+    }
     if (model.status === "busy") {
       model.activeAt = now()
     }

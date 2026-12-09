@@ -1,0 +1,3 @@
+/Users/demo/code/harness
+/Users/demo/.omp/agent/sessions/-code-harness/2026-04-20T09-40-00-000Z_01demo.jsonl
+cwdstat 1 2

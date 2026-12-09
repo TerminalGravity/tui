@@ -8,7 +8,7 @@ import { openMlx } from "./mlx.ts"
 import { flagOf, installed, models } from "./model.ts"
 import { OLLAMA, sampleOllama } from "./ollama.ts"
 import { omlx, sampleOmlx } from "./omlx.ts"
-import { sampleUnsloth, unsloth } from "./unsloth.ts"
+import { isStudioWorker, placeStudioModel, sampleUnsloth, unsloth, workers } from "./unsloth.ts"
 
 let modelTick = 0
 
@@ -37,6 +37,7 @@ async function sampleModels() {
   let studio = false
   omlx.pid = 0
   unsloth.seen = false
+  workers.clear()
   const opening: Promise<void>[] = []
   for (const line of out.split("\n")) {
     const match = line.trim().match(/^(\d+)\s+(\S+)\s+([\d.]+)\s+(\d+)\s+(.*)$/)
@@ -55,6 +56,13 @@ async function sampleModels() {
       unsloth.port = Number(flagOf(args, "-p", "--port")) || 8888
       unsloth.host = flagOf(args, "-H", "--host") || "127.0.0.1"
       unsloth.seen = true
+      unsloth.pid = pid
+    } else if (isStudioWorker(command)) {
+      workers.set(pid, {
+        uptime: etimeSeconds(match[2] ?? "0"),
+        cpu: Number(match[3]),
+        rss: Math.max(Number(match[4]) * 1024, footprints.get(pid)?.memory ?? 0),
+      })
     }
     let id = ""
     if (exe === "omlx-server" || exe.endsWith("/omlx-server")) {
@@ -122,6 +130,7 @@ async function sampleModels() {
   }
   modelTick++
   await Promise.all(asks)
+  await placeStudioModel()
   if (!unsloth.seen) {
     unsloth.port = 0
   }

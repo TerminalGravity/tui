@@ -7,6 +7,7 @@ import { appOfPid } from "../processes.ts"
 import { containers, sampleContainers } from "./containers.ts"
 import { noteActivity } from "./activity.ts"
 import { isJob, jobs } from "./jobs.ts"
+import { askOmp, ompName } from "./omp.ts"
 
 // A web view's networking and content processes are launchd's children, named only WebKit. The
 // app they work for is the one macOS holds responsible for them, which only a private libsystem
@@ -44,6 +45,9 @@ async function askResponsible(pids: number[]) {
 /** A caller's name; a web view is named for its app, and for its window when that's the server's. */
 function callerName(pid: number, server: string) {
   const app = appOfPid.get(pid) ?? `pid ${pid}`
+  if (app === "omp") {
+    return ompName(pid)
+  }
   if (app !== "WebKit") {
     return app
   }
@@ -85,8 +89,10 @@ async function sampleClients() {
     }
   }
   listServers(listening)
-  await askResponsible([
-    ...new Set(links.map((link) => link.pid).filter((one) => appOfPid.get(one) === "WebKit")),
+  const callerPids = [...new Set(links.map((link) => link.pid))]
+  await Promise.all([
+    askResponsible(callerPids.filter((one) => appOfPid.get(one) === "WebKit")),
+    askOmp(callerPids.filter((one) => appOfPid.get(one) === "omp")),
   ])
   // Any macpulse polls the model servers to see what they hold: that isn't anyone using a model.
   const callers = (port: number, except: number) =>
@@ -109,12 +115,13 @@ async function sampleClients() {
       const upstream = [...new Set(listening.get(client) ?? [])].flatMap((open) =>
         callers(open, client).map((caller) => ({ caller, open })),
       )
-      if (!upstream.length) {
-        for (const link of callers(port, owner)) {
-          if (link.pid === client) {
-            add(app)
-          }
-        }
+      // The app that runs the server keeps connections open to watch it, like oMLX's menu bar
+      // app: that's the app itself, once, however many it keeps.
+      if (!upstream.length && app === held[0]?.owner) {
+        counts.set(`${app} app`, 1)
+      } else if (!upstream.length) {
+        // A client keeps a few connections open between requests: it's one caller, however many.
+        add(app)
       }
       for (const { caller, open } of upstream) {
         const from = callerName(caller.pid, app)
@@ -146,10 +153,16 @@ function containersRead() {
   return reading.containers
 }
 
-/** Who uses a model, jobs first, then busiest: "eval (Bench) via Studio ×2, Notes". */
+/** Who uses a model, jobs first, then busiest, the server's own app last: "eval (Bench) via Studio ×2, Notes". */
 function clientsOf(model: LocalModel, most = Infinity) {
+  const watching = `${model.owner} app`
   return [...model.clients]
-    .toSorted((a, b) => Number(isJob(b[0])) - Number(isJob(a[0])) || b[1] - a[1])
+    .toSorted(
+      (a, b) =>
+        Number(a[0] === watching) - Number(b[0] === watching) ||
+        Number(isJob(b[0])) - Number(isJob(a[0])) ||
+        b[1] - a[1],
+    )
     .slice(0, most)
     .map(([name, count]) => (count > 1 ? `${name} ×${count}` : name))
     .join(", ")
@@ -167,7 +180,15 @@ function listServers(listening: Map<number, number[]>) {
   for (const [pid, open] of listening) {
     const name = appOfPid.get(pid) ?? ""
     const app = apps.get(name)
-    if (!name || !app || app.bundle || app.system || app.model || hosts.has(name.toLowerCase()) || isMacpulse(name)) {
+    if (
+      !name ||
+      !app ||
+      app.bundle ||
+      app.system ||
+      app.model ||
+      hosts.has(name.toLowerCase()) ||
+      isMacpulse(name)
+    ) {
       continue
     }
     const port = Math.min(...open.filter((one) => one > 0 && one < 49152))

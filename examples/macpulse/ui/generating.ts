@@ -13,7 +13,7 @@ import { compactDuration, short, tokens } from "../core/format.ts"
 import { AMBER, FAINT, GREEN, MUTED, TEAL, TEXT } from "../core/theme.ts"
 import { type LocalModel, models } from "../sources/models/model.ts"
 import { gpuOf, openOf, statusOf } from "../sources/models/status.ts"
-import { isJob } from "../sources/tracing/jobs.ts"
+import { callerCount, whoOf } from "../sources/tracing/activity.ts"
 
 // Now generating: the busiest model, who it's working for and how fast, like a player's now
 // playing. What it says is worked out twice a second; drawing it only reads that.
@@ -87,22 +87,11 @@ function rank(model: LocalModel) {
   return active(model) * 1e6 + (model.locked ? gpuOf(model) * 100 : model.rate)
 }
 
-/** Who a model works for: a job first, else whoever holds the most connections. */
+/** Who a model works for, as the recent runs say it, and how many others it's talking to. */
 function topClient(model: LocalModel) {
-  let best = ""
-  let count = 0
-  let job = false
-  for (const [name, open] of model.clients) {
-    const isOne = isJob(name)
-    if (!best || (isOne && !job) || (isOne === job && open > count)) {
-      best = name
-      count = open
-      job = isOne
-    }
-  }
-  const others = model.clients.size - 1
+  const others = callerCount(model) - 1
   card.others = others > 0 ? ` & ${others} other${others > 1 ? "s" : ""}` : ""
-  return best.replace(/ via .*$/, "")
+  return whoOf(model)
 }
 
 function refresh() {
@@ -157,7 +146,9 @@ function refresh() {
   card.kind = status === "reading prompt" ? "reading" : "generating"
   card.speed = top.rate > 0 ? top.rate.toFixed(1) : ""
   if (!card.speed && card.kind === "generating") {
-    card.line = top.status ? `${top.status} · speed not reported` : "speed not reported"
+    const usual =
+      top.lastRate > 0 ? `usually ${top.lastRate.toFixed(1)} tok/s` : "speed not reported"
+    card.line = top.status ? `${top.status} · ${usual}` : usual
   }
   // The deepest conversation it's writing, or else reading.
   let deepest: LocalModel["slots"][number] | null = null

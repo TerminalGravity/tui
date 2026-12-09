@@ -19,12 +19,33 @@ const KEEP = 12
 const recent: Activity[] = []
 const open = new Map<string, Activity>()
 
-/** Who a model works for, as the generating card says it: a job first, else the most connections. */
+/** Whether a caller is the app that runs the model's server, which keeps watch on it. */
+function isWatching(model: LocalModel, name: string) {
+  return name === `${model.owner} app`
+}
+
+/** How many callers a model has, not counting its server's own app unless that's all there is. */
+function callerCount(model: LocalModel) {
+  let count = 0
+  for (const name of model.clients.keys()) {
+    if (!isWatching(model, name)) {
+      count++
+    }
+  }
+  return count || model.clients.size
+}
+
+/** Who a model works for: a job first, else the most connections, the server's own app last. */
 function whoOf(model: LocalModel) {
   let best = ""
   let most = 0
   let job = false
+  let watching = ""
   for (const [name, count] of model.clients) {
+    if (isWatching(model, name)) {
+      watching = name
+      continue
+    }
     const isOne = isJob(name)
     if (!best || (isOne && !job) || (isOne === job && count > most)) {
       best = name
@@ -32,7 +53,7 @@ function whoOf(model: LocalModel) {
       job = isOne
     }
   }
-  return best.replace(/ via .*$/, "")
+  return (best || watching).replace(/ via .*$/, "")
 }
 
 /** Opens a stretch for each model that started generating and closes those that stopped. */
@@ -65,4 +86,4 @@ function activity() {
   return [...open.values(), ...recent]
 }
 
-export { type Activity, activity, noteActivity, recent as finished }
+export { type Activity, activity, callerCount, noteActivity, recent as finished, whoOf }

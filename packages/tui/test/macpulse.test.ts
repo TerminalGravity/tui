@@ -161,7 +161,8 @@ test("macpulse draws the demo fixture's screen, cell for cell", () => {
 const { fpsOf } = await import("../../../examples/macpulse/app.ts")
 const { bytes } = await import("../../../examples/macpulse/core/format.ts")
 const { AMBER, BLUE } = await import("../../../examples/macpulse/core/theme.ts")
-const { countTrouble, runningOf, shortStatus } = await import("../../../examples/macpulse/sources/docker.ts")
+const { countTrouble, runningOf, shortStatus } =
+  await import("../../../examples/macpulse/sources/docker.ts")
 const { quiet } = await import("../../../examples/macpulse/sources/processes.ts")
 const { channelBadge } = await import("../../../examples/macpulse/ui/header.ts")
 
@@ -271,7 +272,10 @@ test("restarting and recently failed containers show on the Docker VM's row", ()
   assert.equal(stderr, "")
   assert.ok(lines.some((line) => line.includes("│  Docker VM · 2 restarting, 1 exited ")))
   const vm = lines.findIndex((line) => line.includes("│  Docker VM "))
-  assert.ok(lines[vm + 1]?.includes("│    └ notes-db · up 3h "), "running containers sit under the VM")
+  assert.ok(
+    lines[vm + 1]?.includes("│    └ notes-db · up 3h "),
+    "running containers sit under the VM",
+  )
   assert.ok(lines[vm + 2]?.includes("│    └ web · up 20m · unhealthy "))
 })
 
@@ -279,10 +283,13 @@ test("a running container's status reads short", () => {
   assert.equal(shortStatus("Up 21 hours (healthy)"), "up 21h · healthy")
   assert.equal(shortStatus("Up About a minute"), "up 1m")
   assert.equal(shortStatus("Up Less than a second"), "up <1s")
-  assert.deepEqual(runningOf("a\tUp 2 days\nb\tExited (0) 1 hour ago\nc\tUp 5 minutes (unhealthy)"), [
-    { name: "a", status: "up 2d", healthy: true },
-    { name: "c", status: "up 5m · unhealthy", healthy: false },
-  ])
+  assert.deepEqual(
+    runningOf("a\tUp 2 days\nb\tExited (0) 1 hour ago\nc\tUp 5 minutes (unhealthy)"),
+    [
+      { name: "a", status: "up 2d", healthy: true },
+      { name: "c", status: "up 5m · unhealthy", healthy: false },
+    ],
+  )
 })
 
 test("without Docker running, nothing asks Docker anything", () => {
@@ -315,7 +322,7 @@ function modulePath(path: string) {
   return JSON.stringify(join(root, path))
 }
 
-function probe(body: string) {
+function probe(body: string, fixture = tracing) {
   const script = `
     const { createTestApp } = await import(${modulePath("packages/tui/src/index.ts")})
     const { start } = await import(${modulePath("examples/macpulse/app.ts")})
@@ -340,7 +347,7 @@ function probe(body: string) {
     process.exit(0)
   `
   const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
-    env: { PATH: process.env.PATH, MACPULSE_FIXTURE: tracing },
+    env: { PATH: process.env.PATH, MACPULSE_FIXTURE: fixture },
     encoding: "utf8",
   })
   assert.equal(run.stderr, "")
@@ -599,7 +606,18 @@ test("macpulse steps an idle GPU's aura four times a second and a busy one every
 })
 
 function usage(name: string, memory: number, cpu: number) {
-  return { name, memory, cpu, count: 1, gpu: 0, power: 0, model: "", system: false, pids: [], bundle: "" }
+  return {
+    name,
+    memory,
+    cpu,
+    count: 1,
+    gpu: 0,
+    power: 0,
+    model: "",
+    system: false,
+    pids: [],
+    bundle: "",
+  }
 }
 
 test("macpulse pins apps using half a core or more and says what a busy macOS daemon does", async () => {
@@ -628,7 +646,8 @@ test("another macpulse polling a model server isn't listed as using the model", 
 })
 
 test("macpulse lists what serves outside any app, lowest port first, one port a server", async () => {
-  const { listServers, servers } = await import("../../../examples/macpulse/sources/tracing/clients.ts")
+  const { listServers, servers } =
+    await import("../../../examples/macpulse/sources/tracing/clients.ts")
   const { appOfPid, isSystem } = await import("../../../examples/macpulse/sources/processes.ts")
   const saved = state.procs
   state.procs = [
@@ -638,11 +657,25 @@ test("macpulse lists what serves outside any app, lowest port first, one port a 
     { ...usage("node · macpulse", 2e8, 5) },
     { ...usage("tunnel", 3e7, 0) },
   ]
-  for (const [pid, name] of [[11, "python · webhook"], [12, "Notes"], [13, "mDNSResponder"], [14, "node · macpulse"], [15, "tunnel"]] as const) {
+  for (const [pid, name] of [
+    [11, "python · webhook"],
+    [12, "Notes"],
+    [13, "mDNSResponder"],
+    [14, "node · macpulse"],
+    [15, "tunnel"],
+  ] as const) {
     appOfPid.set(pid, name)
   }
   try {
-    listServers(new Map([[11, [8797]], [12, [7265]], [13, [53]], [14, [4870]], [15, [20241, 20242, 61000]]]))
+    listServers(
+      new Map([
+        [11, [8797]],
+        [12, [7265]],
+        [13, [53]],
+        [14, [4870]],
+        [15, [20241, 20242, 61000]],
+      ]),
+    )
     assert.deepEqual(servers, [
       { port: 8797, name: "python · webhook" },
       { port: 20241, name: "tunnel" },
@@ -679,7 +712,10 @@ test("macpulse says which app is in front, in the header and on its row", async 
   assert.ok(lines[1]?.includes("▸ in Tern Notes"))
   assert.ok(lines.some((line) => line.includes("│▸ Tern Notes ")))
   const unknown = readFileSync(join(tracing, "screen.txt"), "utf8")
-  assert.ok(!unknown.includes("▸ in ") && !unknown.includes("│▸ kernel_task"), "no app in front is no mark, not pid 0's")
+  assert.ok(
+    !unknown.includes("▸ in ") && !unknown.includes("│▸ kernel_task"),
+    "no app in front is no mark, not pid 0's",
+  )
 })
 
 // ps's %cpu decays, and reads 0 for a daemon that works in bursts between samples; the CPU time
@@ -694,4 +730,64 @@ test("macpulse counts a bursty process's CPU time, not only ps's %cpu", async ()
   assert.equal(processCpu(12, 100, 100, 10), 12)
   assert.equal(processCpu(3, 500, undefined, 10), 3)
   assert.equal(processCpu(0, 101, 100, 0.1), 0)
+})
+
+// Unsloth Studio and omp, against the studio-omp fixture: Studio runs an MLX model in a worker of
+// its own, oMLX's menu bar app watches its server, and an omp session uses oMLX's model.
+const studioOmp = join(root, "examples/macpulse/fixtures/studio-omp")
+
+test("a model Unsloth Studio runs in its own MLX worker is found, named by Studio's log", () => {
+  const found = probe(
+    `const studio = listModels().find((one) => one.owner === "Unsloth Studio")
+    return studio && { name: studio.name, engine: studio.engine, pid: studio.pid, quant: studio.quant, params: studio.params, size: studio.size, endpoint: studio.endpoint }`,
+    studioOmp,
+  )
+  // The log loaded Old-8B, unloaded it, then loaded Demo-30B: the last one loaded is the one held.
+  assert.deepEqual(found, {
+    name: "Demo-30B-A3B-oQ4e",
+    engine: "MLX",
+    pid: 902,
+    quant: "oQ4e",
+    params: "30B-A3B",
+    size: 17000000 * 1024,
+    endpoint: "http://127.0.0.1:8888",
+  })
+})
+
+test("an omp session is named by its title, and a server's own app is listed once, last", () => {
+  const found = probe(
+    `return { clients: clientsOf(model("Demo-35B-A3B-oQ8e-mtp")), status: model("Demo-35B-A3B-oQ8e-mtp").status, screen: screen() }`,
+    studioOmp,
+  )
+  // omp holds two connections and oMLX's app three: each is one caller, and the app comes last.
+  assert.equal(found.clients, "omp · Harness: make the broker reconnect, oMLX app")
+  // oMLX says a request is running; its totals only give an average speed.
+  assert.equal(found.status, "busy")
+  const lines = found.screen as string[]
+  assert.ok(lines.some((line) => line.includes("Demo-35B-A3B-oQ8e-mtp for omp · Harness")))
+  assert.ok(
+    lines.some((line) => line.includes("│for omp · Harness")),
+    "the generating card",
+  )
+  assert.ok(lines.some((line) => line.includes("busy · usually 84.4 tok/s")))
+})
+
+test("omp's title loses its icon glyph and stays one short line", async () => {
+  const { ompTitle } = await import("../../../examples/macpulse/sources/tracing/omp.ts")
+  assert.equal(
+    ompTitle(JSON.stringify({ type: "title", title: "\u{f0070} IBKR:\nfix\u202e it" })),
+    "IBKR: fix it",
+  )
+  assert.equal(ompTitle(`{"type":"title","title":"${"a".repeat(80)}"}`).length, 48)
+  assert.equal(ompTitle('{"type":"session","cwd":"/tmp"}'), "")
+  assert.equal(ompTitle("not json"), "")
+})
+
+test("omp's worker daemon is part of its session, not a session of its own", async () => {
+  const { agentCli } = await import("../../../examples/macpulse/sources/tracing/sessions.ts")
+  assert.equal(agentCli("/Users/demo/.local/bin/omp", "omp"), "omp")
+  assert.equal(
+    agentCli("/Users/demo/.local/bin/omp", "/Users/demo/.local/bin/omp __omp_worker_daemon"),
+    "",
+  )
 })

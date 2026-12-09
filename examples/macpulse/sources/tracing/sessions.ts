@@ -1,7 +1,7 @@
 import { now } from "../../core/clock.ts"
 import { isBackground, projectOf, workingFolders } from "./agents.ts"
 
-// Coding agents' CLIs, Claude Code and Codex: each session is a process of its own, and what it
+// Coding agents' CLIs, Claude Code, Codex and omp: each session is a process of its own, and what it
 // starts (shells, tools, servers) is its too. Sessions are added up by the project they work in,
 // the folder each one was started in.
 
@@ -15,7 +15,7 @@ const CLAUDE_HOST = /(^|\s)(--bg-pty-host|bg-pty-host)(\s|$)|^\S*claude\s+daemon
 const SPARE = /\/cc-daemon-[^/]+\/(.+\/)?spare$/
 
 /**
- * Which coding agent's CLI a process is, from its path and command line: "claude", "codex", or ""
+ * Which coding agent's CLI a process is, from its path and command line: "claude", "codex", "omp", or ""
  * for anything else. The Codex inside an app is that app's, not a CLI.
  */
 function agentCli(path: string, args: string) {
@@ -32,6 +32,9 @@ function agentCli(path: string, args: string) {
   }
   if (base === "codex") {
     return "codex"
+  }
+  if (base === "omp") {
+    return args.includes("__omp_worker_daemon") ? "" : "omp"
   }
   const script = args.trim().split(/\s+/)[1] ?? ""
   return /^(node|bun)$/.test(base) && /(^|\/)codex(\.m?js)?$/.test(script) ? "codex" : ""

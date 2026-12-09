@@ -1,0 +1,1 @@
+17000000	/Users/demo/.omlx/models/Demo-30B-A3B-oQ4e

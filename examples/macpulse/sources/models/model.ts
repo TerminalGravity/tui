@@ -135,6 +135,14 @@ function ownerOf(path: string) {
               : ""
 }
 
+/** What an MLX model's folder name says: its quant, like oQ8e or 4bit, and its size, like 35B-A3B. */
+function traitsOf(name: string) {
+  return {
+    quant: name.match(/(?:^|-)(o?Q\d\w*|\d+bit|bf16|fp16|f16)(?:-|$)/i)?.[1] ?? "",
+    params: name.match(/(?:^|-)(\d+(?:\.\d+)?B(?:-A\d+(?:\.\d+)?B)?)(?:-|$)/i)?.[1] ?? "",
+  }
+}
+
 function shards(path: string) {
   const match = path.match(/^(.*)-(\d{5})-of-(\d{5})\.gguf$/)
   if (!match) {
@@ -223,6 +231,7 @@ export {
   shards,
   shortOwner,
   stopServer,
+  traitsOf,
   type Unloaded,
   type Unloading,
 }
