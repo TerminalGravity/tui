@@ -29,7 +29,7 @@ function isText(point: number) {
 /** Each omp session by pid: what it's called, its title, and its session file, asked every 30s. */
 const ompNames = new Map<
   number,
-  { name: string; title: string; path: string; project: string; at: number }
+  { name: string; title: string; path: string; project: string; cwd: string; at: number }
 >()
 
 // The title's JSON string, and what its escapes stand for. It's read without JSON.parse, so
@@ -93,6 +93,7 @@ async function askOmp(pids: number[]) {
           title,
           path: file.endsWith(".jsonl") ? file : "",
           project: projectOf(cwd),
+          cwd,
           at,
         })
       }),
@@ -117,6 +118,7 @@ async function askOmp(pids: number[]) {
           title,
           path,
           project: projectOf(cwd),
+          cwd,
           at,
         })
       }),
@@ -124,7 +126,7 @@ async function askOmp(pids: number[]) {
   }
   for (const pid of asking) {
     if (!ompNames.has(pid)) {
-      ompNames.set(pid, { name: "omp", title: "", path: "", project: "", at })
+      ompNames.set(pid, { name: "omp", title: "", path: "", project: "", cwd: "", at })
     }
   }
 }
@@ -137,7 +139,8 @@ const CODE = /^([A-Za-z][\w.-]{1,15}):\s+(.+)$/
  * A session's short tag and the rest of its title: "CASEY" and "Execute TASK_CASEY.md" for a
  * title led by a one-word code, else the title's first words, else the project, else "omp".
  */
-function ompTag(title: string, project: string) {
+function ompTag(full: string, project: string) {
+  const title = unadorned(full)
   const code = title.match(CODE)
   if (code) {
     return { tag: code[1] ?? "", rest: code[2] ?? "" }
@@ -155,6 +158,27 @@ function ompTag(title: string, project: string) {
   }
   const last = project.split(/[/·]/).pop()?.trim() ?? ""
   return { tag: truncateTag(last || "omp"), rest: "" }
+}
+
+/**
+ * A title without the emoji or symbols omp may put before it, "🕵️ CASEY: …" being "CASEY: …":
+ * they hide the code and take a width terminals disagree on.
+ */
+function unadorned(title: string) {
+  let at = 0
+  for (const char of title) {
+    const point = char.codePointAt(0) ?? 0
+    const letter =
+      (point >= 0x30 && point <= 0x39) ||
+      (point >= 0x41 && point <= 0x5a) ||
+      (point >= 0x61 && point <= 0x7a) ||
+      (point >= 0xc0 && point < 0x2000)
+    if (letter) {
+      break
+    }
+    at += char.length
+  }
+  return title.slice(at).trim()
 }
 
 function truncateTag(tag: string) {

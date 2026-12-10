@@ -65,8 +65,11 @@ interface AgentWork {
   /** Its short tag, like "CASEY", and the title without it. */
   tag: string
   rest: string
-  /** Where it works, short, as projectOf gives it. */
+  /** Where it works, short, as projectOf gives it, and in full. */
   project: string
+  cwd: string
+  /** What it has changed in its working folder's git checkout, asked every 15 s; files -1 when unknown. */
+  changes: Changes
   path: string
   /** The model its replies came from, as the engine names it. */
   model: string
@@ -89,6 +92,14 @@ interface AgentWork {
   retitles: number
   /** The version of omp that wrote it, "" when not told. */
   version: string
+}
+
+/** A checkout's uncommitted changes: files touched (untracked ones too), lines added and removed. */
+interface Changes {
+  files: number
+  added: number
+  removed: number
+  at: number
 }
 
 /** A call omp made to the model beside the conversation, like a title: numbers only. */
@@ -329,6 +340,91 @@ function readWork(work: AgentWork, tail: string) {
   work.asks = asks.slice(-KEEP)
 }
 
+const CHANGES_MS = 15_000
+const SHORTSTAT = /(?:(\d+) insertions?\(\+\))?(?:, )?(?:(\d+) deletions?\(-\))?\s*$/
+
+/** What `git diff --shortstat` says was added and removed. */
+function shortstat(out: string) {
+  const match = out.trim().match(SHORTSTAT)
+  return { added: Number(match?.[1] ?? 0), removed: Number(match?.[2] ?? 0) }
+}
+
+/**
+ * A session's uncommitted changes in its working folder, every 15 s: the files git lists as
+ * changed or new, and the lines changed in those it tracks. Only counts are kept, never names.
+ */
+async function askChanges(work: AgentWork) {
+  const at = now()
+  if (!work.cwd || at - work.changes.at < CHANGES_MS) {
+    return
+  }
+  work.changes.at = at
+  const [status, stat] = await Promise.all([
+    run("git", ["-C", work.cwd, "status", "--porcelain", "--branch", "--untracked-files=normal"]),
+    run("git", ["-C", work.cwd, "diff", "--shortstat", "HEAD"]),
+  ])
+  // Inside a checkout, status always starts with its branch line.
+  const rows = status.split("\n")
+  const inside = rows[0]?.startsWith("## ") ?? false
+  const files = rows.filter((line) => line.length > 3 && !line.startsWith("## ")).length
+  const lines = shortstat(stat)
+  work.changes.files = inside ? files : -1
+  work.changes.added = lines.added
+  work.changes.removed = lines.removed
+}
+
+/**
+ * Where a session stands, from its file alone: "working" while a tool runs or the model owes it a
+ * reply, "waiting" once its last reply finished the job, "stopped" when that reply was cut short.
+ */
+function phaseOf(work: AgentWork) {
+  const last = work.turns[work.turns.length - 1]
+  if (!last) {
+    return ""
+  }
+  if (askedAt(work)) {
+    return "working"
+  }
+  for (let at = work.tools.length - 1; at >= 0; at--) {
+    const tool = work.tools[at]
+    if (!tool || tool.start < last.end - 1000) {
+      break
+    }
+    if (!tool.end) {
+      return "working"
+    }
+  }
+  return last.stop === "stop" ? "waiting" : last.stop === "aborted" ? "stopped" : "working"
+}
+
+/** A reply's reading speed: the prompt tokens it read anew a second, 0 when not told. */
+function readRate(turn: Turn) {
+  return turn.ttft > 0 && turn.input > 0 ? turn.input / (turn.ttft / 1000) : 0
+}
+
+/** Prompts read anew this large are cold: the cache missed, after a compaction or a switch. */
+const COLD = 16_000
+
+/**
+ * The reply that had to read its prompt cold after the latest compaction, when the latest reply
+ * is that one: the price of squeezing the conversation.
+ */
+function coldAfterCompaction(work: AgentWork) {
+  const squeeze = work.compactions[work.compactions.length - 1]
+  if (!squeeze) {
+    return undefined
+  }
+  let first: Turn | undefined
+  for (const turn of work.turns) {
+    if (turn.end > squeeze.at && turn.context > 0) {
+      first = turn
+      break
+    }
+  }
+  const last = work.turns[work.turns.length - 1]
+  return first && first === last && first.input >= COLD ? first : undefined
+}
+
 /** Each omp session macpulse has seen calling a model: read again whenever its file grows. */
 async function sampleTurns() {
   for (const pid of works.keys()) {
@@ -350,6 +446,8 @@ async function sampleTurns() {
           tag: "",
           rest: "",
           project: "",
+          cwd: "",
+          changes: { files: -1, added: 0, removed: 0, at: 0 },
           path: session.path,
           model: "",
           started: startedOf(session.path),
@@ -370,6 +468,8 @@ async function sampleTurns() {
       work.name = session.name
       work.title = session.title
       work.project = session.project
+      work.cwd = session.cwd
+      await askChanges(work)
       const named = ompTag(session.title, session.project)
       work.tag = named.tag
       work.rest = named.rest
@@ -587,6 +687,12 @@ function sinceLast(work: AgentWork) {
 
 export {
   askedAt,
+  type Changes,
+  COLD,
+  coldAfterCompaction,
+  phaseOf,
+  readRate,
+  shortstat,
   sharingOf,
   type Sharing,
   readSession,

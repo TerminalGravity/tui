@@ -2,13 +2,15 @@ import { type Color, type Frame, type Rect, text, truncate } from "../../../pack
 import { now } from "../core/clock.ts"
 import { compactDuration, short, tokens } from "../core/format.ts"
 import { state } from "../core/state.ts"
-import { AMBER, FAINT, GREEN, MUTED, PINK, TEAL, TEXT, VIOLET } from "../core/theme.ts"
+import { AMBER, FAINT, GREEN, MUTED, PINK, RED, TEAL, TEXT, VIOLET } from "../core/theme.ts"
 import { type LocalModel, models } from "../sources/models/model.ts"
 import { omlx } from "../sources/models/omlx.ts"
 import { gpuOf } from "../sources/models/status.ts"
 import {
   type AgentWork,
   askedAt,
+  coldAfterCompaction,
+  readRate,
   type Sharing,
   sharingOf,
   triggerOf,
@@ -57,6 +59,8 @@ const QUIET_MS = 60 * 60_000
 const band = {
   at: Number.NEGATIVE_INFINITY,
   rows: [] as SessionRow[],
+  /** How many sessions with a file there were when it was worked out. */
+  open: 0,
   model: undefined as LocalModel | undefined,
   sharing: undefined as Sharing | undefined,
 }
@@ -127,12 +131,31 @@ function doingOf(work: AgentWork, model: LocalModel | undefined, queued: boolean
   return doingIs(`waiting on you · ${since}`, AMBER, "◦", false, 3)
 }
 
-/** Works out the band at most twice a second. */
+/** Whether the sessions are the ones the band was worked out from: none started or ended since. */
+function same() {
+  let open = 0
+  for (const work of works.values()) {
+    if (work.path) {
+      open++
+    }
+  }
+  return (
+    band.open === open && band.rows.every((row) => works.get(row.work.pid) === row.work)
+  )
+}
+
+/** Works out the band at most twice a second, and again whenever a session starts or ends. */
 function refresh(at: number) {
-  if (at > band.at && at - band.at < 500) {
+  if (at > band.at && at - band.at < 500 && same()) {
     return
   }
   band.at = at
+  band.open = 0
+  for (const work of works.values()) {
+    if (work.path) {
+      band.open++
+    }
+  }
   const seen = new Set<string>()
   const open: AgentWork[] = []
   for (const work of works.values()) {
@@ -207,6 +230,18 @@ function sessionCount() {
   return band.rows.length
 }
 
+/** The tool that failed, when the latest tool to finish since the session's last reply did. */
+function lastFailed(work: AgentWork) {
+  const last = work.turns[work.turns.length - 1]?.end ?? 0
+  let latest: AgentWork["tools"][number] | undefined
+  for (const tool of work.tools) {
+    if (tool.end && tool.start >= last - 1000 && (!latest || tool.end > latest.end)) {
+      latest = tool
+    }
+  }
+  return latest?.error ? latest.name : ""
+}
+
 /** "82K/~99K": the context against where it's compacted, else the model's window. */
 function contextLabel(context: number, limit: number, trigger: boolean) {
   return `${short(context)}/${trigger ? `~${short(limit)}` : tokens(limit)}`
@@ -257,10 +292,44 @@ function drawRow(frame: Frame, rect: Rect, y: number, row: SessionRow, tagWidth:
     text(frame, x, y, `${rate.toFixed(0).padStart(3)} tok/s`, { fg: TEXT }, rect)
   }
   x += 11
+  // How fast it reads its prompt; after a compaction, what the first reply had to read again.
+  const cold = coldAfterCompaction(work)
+  const reading = measured ? readRate(measured) : 0
+  if (x + 18 <= right && cold) {
+    text(
+      frame,
+      x,
+      y,
+      `re-read ${short(cold.input)} ${took(cold.ttft)}`,
+      { fg: AMBER },
+      rect,
+    )
+  } else if (x + 18 <= right && reading) {
+    text(frame, x, y, `reads ${short(reading)}/s`, { fg: MUTED }, rect)
+  }
+  x += 20
   if (x + 6 <= right && work.effort) {
     text(frame, x, y, truncate(work.effort, 6), { fg: MUTED }, rect)
   }
   x += 8
+  // What it has changed and not committed, and a tool that just failed.
+  const changes = work.changes
+  if (x + 13 <= right && changes.files > 0 && changes.added + changes.removed > 0) {
+    let at = text(frame, x, y, `+${short(changes.added)}`, { fg: GREEN }, rect)
+    at = text(frame, at + 1, y, `−${short(changes.removed)}`, { fg: RED }, rect)
+    text(frame, at + 1, y, `${changes.files}f`, { fg: MUTED }, rect)
+  } else if (x + 13 <= right && changes.files > 0) {
+    // Only new files, which git's line counts leave out.
+    text(frame, x, y, `${changes.files} file${changes.files > 1 ? "s" : ""}`, { fg: MUTED }, rect)
+  } else if (x + 13 <= right && changes.files === 0) {
+    text(frame, x, y, "clean", { fg: FAINT }, rect)
+  }
+  x += changes.files >= 0 ? 15 : 0
+  const failed = lastFailed(work)
+  if (x + 10 <= right && failed) {
+    text(frame, x, y, truncate(`✗ ${failed}`, 9), { fg: RED }, rect)
+    x += 11
+  }
   if (x + 8 > right) {
     return
   }

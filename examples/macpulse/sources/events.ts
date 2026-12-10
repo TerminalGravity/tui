@@ -1,6 +1,6 @@
 import { now } from "../core/clock.ts"
 import { bytes, compactDuration, tokens } from "../core/format.ts"
-import { readSecret, writeText } from "../core/io.ts"
+import { actMode, readSecret, run as command, writeText } from "../core/io.ts"
 import { mac, state } from "../core/state.ts"
 import { containers } from "./docker.ts"
 import { models } from "./models/model.ts"
@@ -10,7 +10,7 @@ import { claudeSessions, claudeState } from "./tracing/claude.ts"
 import { jobs, jobStalled } from "./tracing/jobs.ts"
 import { ompNames } from "./tracing/omp.ts"
 import { agentSessions } from "./tracing/sessions.ts"
-import { turnRate, works } from "./tracing/turns.ts"
+import { phaseOf, turnRate, works } from "./tracing/turns.ts"
 
 // What just happened: each second the sampled state is boiled down to small facts, one string per
 // subject, and held against the last sample. A fact that changes and holds for two samples is an
@@ -226,6 +226,46 @@ function push(event: MacEvent) {
   persist.dirty = true
 }
 
+// A notification goes out once, however many macpulse channels run: each writes what it told and
+// when to a shared file, and one that finds the same told in the last two minutes stays quiet.
+const TOLD_MS = 120_000
+
+function toldFile() {
+  const home = process.env.MACPULSE_HOME?.trim() || `${mac.home}/.local/share/macpulse`
+  return `${home}/told.txt`
+}
+
+/** Tells the person in a macOS notification, once across channels; never in a fixture or snapshot. */
+function tell(at: number, key: string, message: string) {
+  if (process.env.MACPULSE_NOTIFY === "0" || process.env.MACPULSE_SNAPSHOT || actMode() !== "real") {
+    return
+  }
+  const flat = key.replaceAll("\n", " ").replaceAll("\t", " ")
+  let lines: string[] = []
+  try {
+    lines = readSecret(toldFile()).split("\n")
+  } catch {
+    lines = []
+  }
+  for (const line of lines) {
+    const space = line.indexOf(" ")
+    if (line.slice(space + 1) === flat && at - Number(line.slice(0, space)) < TOLD_MS) {
+      return
+    }
+  }
+  const kept = lines.filter((line) => line && at - Number(line.split(" ")[0]) < TOLD_MS)
+  try {
+    writeText(toldFile(), [...kept, `${at} ${flat}`].join("\n"))
+  } catch {
+    return
+  }
+  const said = message.replace(/["\\]/g, "")
+  command("osascript", [
+    "-e",
+    `display notification "${said}" with title "macpulse" sound name "Glass"`,
+  ]).catch(() => {})
+}
+
 /** Adds an event, unless the same one about the same subject fired in the last 30 s. */
 function fire(
   at: number,
@@ -317,6 +357,16 @@ function collect(at: number) {
       omp.name,
       `agent omp · pid ${pid}${omp.title ? ` · title ${omp.title}` : ""}`,
     )
+    const work = works.get(pid)
+    const phase = work ? phaseOf(work) : ""
+    if (work && (phase === "working" || phase === "waiting")) {
+      fact(
+        `wait\t${pid}`,
+        phase,
+        `omp · ${work.tag || omp.project || "session"}`,
+        `pid ${pid} · state ${phase}${work.project ? ` · project ${work.project}` : ""}`,
+      )
+    }
   }
   for (const one of containers.running) {
     fact(`ctr\t${one.name}`, one.healthy ? "up" : "unhealthy", one.name, `status ${one.status}`)
@@ -418,6 +468,9 @@ function describe(at: number, key: string, was: string, value: string) {
   } else if (group === "wait") {
     if (value === "waiting" && was === "working") {
       fire(at, "agents", "warn", "session.waiting", label, `${label} is waiting on you`, extra)
+      if (label.startsWith("omp · ")) {
+        tell(at, `waiting\n${label}`, `${label.slice(6)} is waiting on you`)
+      }
     } else if (value === "working" && was === "waiting") {
       fire(at, "agents", "info", "session.resumed", label, `${label} resumed working`, extra)
     }
@@ -837,4 +890,5 @@ export {
   savedText,
   saveEvents,
   type Severity,
+  tell,
 }

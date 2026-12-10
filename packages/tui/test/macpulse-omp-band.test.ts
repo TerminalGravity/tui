@@ -6,7 +6,7 @@ import { test } from "node:test"
 // fixture is needed and nothing on the Mac is asked.
 const { createTestApp } = await import("../src/index.ts")
 const { ompTag } = await import("../../../examples/macpulse/sources/tracing/omp.ts")
-const { askedAt, sharingOf, works } =
+const { askedAt, coldAfterCompaction, phaseOf, readRate, sharingOf, shortstat, works } =
   await import("../../../examples/macpulse/sources/tracing/turns.ts")
 const { drawSessions, sessionCount } = await import("../../../examples/macpulse/ui/sessions.ts")
 
@@ -41,6 +41,8 @@ function work(pid: number, title: string, project: string, turns: Turn[]) {
     tag: named.tag,
     rest: named.rest,
     project,
+    cwd: "",
+    changes: { files: -1, added: 0, removed: 0, at: 0 },
     path: `/sessions/${pid}.jsonl`,
     model: "test-model",
     started: 0,
@@ -67,6 +69,11 @@ test("a title's leading code is the session's tag; else its first words, else it
   assert.equal(ompTag("Fix the gateway message pump", "").tag, "Fix the")
   assert.equal(ompTag("", "odte-research/casey-levels-ema").tag, "casey-levels-…")
   assert.equal(ompTag("", "").tag, "omp")
+  // The emoji or symbol omp may put first doesn't hide the code, or stay in the title.
+  assert.deepEqual(ompTag("🕵️ CASEY: Execute the flag task", ""), {
+    tag: "CASEY",
+    rest: "Execute the flag task",
+  })
   // A word longer than the tag's room is cut, not left to run on.
   assert.equal(ompTag("x".repeat(500), "").tag.length, 14)
 })
@@ -135,5 +142,75 @@ test("the band gives each session a row, lined up, and says who waits on you", (
       assert.ok(lines.every((line) => line.length <= 200))
     }
   }
+  works.clear()
+})
+
+test("a session works while it owes or awaits a reply, and waits once its reply finished", () => {
+  const one = work(1, "A: a", "p", [])
+  assert.equal(phaseOf(one), "", "no reply yet")
+  one.turns.push(turn(10_000, 5000, 100))
+  assert.equal(phaseOf(one), "working", "a tool comes next")
+  one.tools.push({ id: "t", name: "bash", start: 10_500, end: 11_000, error: false })
+  assert.equal(phaseOf(one), "working", "the model owes it a reply")
+  one.turns.push(turn(20_000, 5000, 100, "stop"))
+  assert.equal(phaseOf(one), "waiting")
+  one.turns.push(turn(30_000, 0, 0, "aborted"))
+  assert.equal(phaseOf(one), "stopped")
+})
+
+test("reading speed is new prompt tokens over the time to the first token", () => {
+  const one = turn(10_000, 5000, 100)
+  one.input = 4000
+  one.ttft = 2000
+  assert.equal(readRate(one), 2000)
+  one.ttft = 0
+  assert.equal(readRate(one), 0)
+})
+
+test("the first reply after a compaction that read cold is its price, until the next reply", () => {
+  const one = work(1, "A: a", "p", [turn(10_000, 5000, 100)])
+  one.compactions.push({ at: 12_000, before: 95_000, after: 47_000 })
+  const cold = turn(30_000, 15_000, 500)
+  cold.input = 32_600
+  cold.ttft = 8700
+  one.turns.push(cold)
+  assert.equal(coldAfterCompaction(one), cold)
+  one.turns.push(turn(40_000, 5000, 100))
+  assert.equal(coldAfterCompaction(one), undefined)
+})
+
+test("git's shortstat gives lines added and removed, either one alone, or none", () => {
+  assert.deepEqual(shortstat(" 4 files changed, 120 insertions(+), 30 deletions(-)\n"), {
+    added: 120,
+    removed: 30,
+  })
+  assert.deepEqual(shortstat(" 1 file changed, 2 insertions(+)"), { added: 2, removed: 0 })
+  assert.deepEqual(shortstat(" 1 file changed, 5 deletions(-)"), { added: 0, removed: 5 })
+  assert.deepEqual(shortstat(""), { added: 0, removed: 0 })
+})
+
+test("a band row shows what the session changed, a tool that just failed, and a cold re-read", () => {
+  const at = Date.now()
+  works.clear()
+  const one = work(201, "SPY: Fix IB gateway message pump", "Trading", [turn(at - 60_000, 20_000, 2000)])
+  one.compactions.push({ at: at - 100_000, before: 95_000, after: 47_000 })
+  const first = one.turns[0]
+  assert.ok(first)
+  first.input = 32_600
+  first.ttft = 8700
+  one.changes = { files: 4, added: 120, removed: 30, at }
+  one.tools.push({ id: "t", name: "bash", start: at - 50_000, end: at - 40_000, error: true })
+  const two = work(202, "CASEY: Execute", "odte/casey", [turn(at - 60_000, 20_000, 2000, "stop")])
+  two.changes = { files: 0, added: 0, removed: 0, at }
+  works.set(201, one)
+  works.set(202, two)
+  const app = createTestApp({ fps: 30, view: (frame) => drawSessions(frame, frame.rect), columns: 220, rows: 3 })
+  app.advance(600)
+  const lines = app.screen()
+  const spy = lines.find((line) => line.includes(" SPY ")) ?? ""
+  assert.match(spy, /re-read 32\.6K 9s/)
+  assert.match(spy, /\+120 −30 4f/)
+  assert.match(spy, /✗ bash/)
+  assert.match(lines.find((line) => line.includes(" CASEY ")) ?? "", /clean/)
   works.clear()
 })
