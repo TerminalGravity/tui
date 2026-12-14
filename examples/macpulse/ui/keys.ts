@@ -1,6 +1,7 @@
 import { type Key, matchesShortcut } from "../../../packages/tui/src/index.ts"
 import { state } from "../core/state.ts"
 import { models, pick } from "../sources/models/model.ts"
+import { trade, tradingActive } from "../sources/trading.ts"
 import { showTrouble, trouble, troubleSignature } from "../sources/trouble.ts"
 import { fact } from "./facts.ts"
 
@@ -25,6 +26,10 @@ const keys = (key: Key) => {
   }
   if (matchesShortcut(key, "f")) {
     fact.skip = true
+    return true
+  }
+  if (matchesShortcut(key, "t") && tradingActive()) {
+    trade.hidden = !trade.hidden
     return true
   }
   if (matchesShortcut(key, "x") && showTrouble()) {

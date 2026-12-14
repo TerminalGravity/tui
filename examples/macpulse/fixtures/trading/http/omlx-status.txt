@@ -1,0 +1,1 @@
+{"final_ceiling": 68719476736, "current_model_memory": 64424509440, "model_count": 2, "loaded_count": 1, "models": [{"id": "Demo-30B-8bit", "loaded": true, "is_loading": false}, {"id": "Demo-7B-4bit", "loaded": false}]}

@@ -2,6 +2,7 @@ import { type Frame, type Rect, text } from "../../../packages/tui/src/index.ts"
 import { state } from "../core/state.ts"
 import { FAINT, MUTED, TEAL } from "../core/theme.ts"
 import { models } from "../sources/models/model.ts"
+import { trade, tradingActive } from "../sources/trading.ts"
 import { showTrouble } from "../sources/trouble.ts"
 
 function drawFooter(frame: Frame, rect: Rect) {
@@ -11,6 +12,9 @@ function drawFooter(frame: Frame, rect: Rect) {
     ["f", "next fact"],
     ["s", `sort apps: ${state.sortBy}`],
     ...(models.size > 1 ? [["m", "next model"] as [string, string]] : []),
+    ...(tradingActive()
+      ? [["t", trade.hidden ? "show trading" : "hide trading"] as [string, string]]
+      : []),
     ...(showTrouble() ? [["x", "dismiss warning"] as [string, string]] : []),
   ]
   let x = rect.x + 1

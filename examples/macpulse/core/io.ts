@@ -1,5 +1,15 @@
 import { execFile, spawn } from "node:child_process"
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import {
   commandKey,
   FIXTURE,
@@ -176,6 +186,34 @@ function readSecret(path: string) {
   return readFileSync(filePath(path), "utf8")
 }
 
+/**
+ * What a file holds from byte `offset` on, read without the rest, and its size; a file that can't
+ * be read has size -1. Never recorded, since what it follows is private.
+ */
+function readFrom(path: string, offset: number) {
+  const source = filePath(path)
+  if (!source) {
+    return { text: "", size: -1 }
+  }
+  let fd = -1
+  try {
+    const size = statSync(source).size
+    if (size <= offset) {
+      return { text: "", size }
+    }
+    fd = openSync(source, "r")
+    const buffer = Buffer.alloc(size - offset)
+    const read = readSync(fd, buffer, 0, buffer.length, offset)
+    return { text: buffer.toString("utf8", 0, read), size: offset + read }
+  } catch {
+    return { text: "", size: -1 }
+  } finally {
+    if (fd >= 0) {
+      closeSync(fd)
+    }
+  }
+}
+
 /** Writes a file whole, through a temporary one; a fixture writes nothing. */
 function writeText(path: string, content: string) {
   if (FIXTURE) {
@@ -200,4 +238,15 @@ function listFolder(dir: string) {
   return readdirSync(dir)
 }
 
-export { filePath, listFolder, readSecret, readText, request, run, runSecret, stream, writeText }
+export {
+  filePath,
+  listFolder,
+  readFrom,
+  readSecret,
+  readText,
+  request,
+  run,
+  runSecret,
+  stream,
+  writeText,
+}

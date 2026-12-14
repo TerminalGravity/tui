@@ -16,6 +16,7 @@ import { sampleNetwork } from "./sources/system/network.ts"
 import { samplePower } from "./sources/system/power.ts"
 import { watchSensors } from "./sources/system/sensors.ts"
 import { sampleClients } from "./sources/tracing/clients.ts"
+import { sampleGateway, sampleTraining, sampleTrading } from "./sources/trading.ts"
 import { checkTrouble } from "./sources/trouble.ts"
 import { facts } from "./ui/facts.ts"
 import { keys } from "./ui/keys.ts"
@@ -52,6 +53,9 @@ function start() {
   if (SHOW_CLOUD) {
     every(2000, sampleCloud)
   }
+  every(5000, sampleTrading)
+  every(15000, sampleTraining)
+  every(30000, sampleGateway)
   // Last, since every() runs its task straight away and trouble reads what the others sampled.
   every(1000, checkTrouble)
 }
