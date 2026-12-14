@@ -1,6 +1,7 @@
 import { type Frame, split } from "../../../packages/tui/src/index.ts"
 import { shown, state } from "../core/state.ts"
 import { SHOW_CLOUD } from "../sources/cloud.ts"
+import { trade, tradingActive } from "../sources/trading.ts"
 import { showTrouble } from "../sources/trouble.ts"
 import { drawProcesses } from "./apps.ts"
 import { drawAura } from "./aura.ts"
@@ -14,6 +15,7 @@ import { drawModels } from "./models.ts"
 import { drawNetwork } from "./network.ts"
 import { drawPower } from "./power.ts"
 import { drawThermals } from "./thermals.ts"
+import { drawTrading, TRADING_ROWS } from "./trading.ts"
 import { drawTrouble } from "./trouble.ts"
 
 function view(frame: Frame) {
@@ -64,8 +66,16 @@ function view(frame: Frame) {
     if (procs && modelArea && aura) {
       drawProcesses(frame, procs)
       drawModels(frame, modelArea)
-      // The cloud panel is off for now, so the aura keeps the whole column.
-      if (SHOW_CLOUD && aura.rows >= 16) {
+      // The cloud panel is off for now, so the aura keeps the whole column, or what trading leaves.
+      if (!trade.hidden && tradingActive()) {
+        const [trading, rest] = split(aura, "rows", [Math.min(TRADING_ROWS, aura.rows), -1])
+        if (trading) {
+          drawTrading(frame, trading)
+        }
+        if (rest && rest.rows >= 6) {
+          drawAura(frame, rest)
+        }
+      } else if (SHOW_CLOUD && aura.rows >= 16) {
         const [cloud, rest] = split(aura, "rows", [-3, -2])
         if (cloud && rest) {
           drawCloud(frame, cloud)

@@ -1,0 +1,4 @@
+trainable params: 28.5 M
+Training:   0%|          | 0/400 [00:00<?, ?it/s]Training:  10%|#         | 40/400 [40:00<6:00:00, 60.00s/it]
+optimizer_step=40, train_loss=0.4210, train_nll=0.4210
+Training:  12%|#2        | 48/400 [48:00<5:52:00, 59.50s/it]

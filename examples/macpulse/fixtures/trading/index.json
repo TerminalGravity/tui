@@ -1,0 +1,40 @@
+{
+  "clock": "2026-05-04T16:00:00Z",
+  "utcOffset": 0,
+  "pid": 4242,
+  "host": {
+    "hostname": "bench-mac.local",
+    "home": "/Users/sample",
+    "chip": "Apple M3 Pro",
+    "memory": 38654705664,
+    "uptime": 86400,
+    "loadavg": [2.1, 1.8, 1.6],
+    "cores": [0.1, 0.08, 0.12, 0.3, 0.25, 0.2, 0.15, 0.1, 0.05, 0.04, 0.03, 0.02]
+  },
+  "run": {
+    "vm_stat": "run/vm_stat.txt",
+    "sysctl -n vm.swapusage": "run/swapusage.txt",
+    "sysctl -n kern.memorystatus_vm_pressure_level": "run/pressure.txt",
+    "ps -Ao pid=,ppid=,pcpu=,rss=,comm=": "run/ps-comm.txt",
+    "launchctl list": "run/launchctl.txt",
+    "find /Users/sample/ops/ft -maxdepth 2 -name train.log -exec stat -f %m:%z:%N {} +": "run/find-ft.txt",
+    "pgrep -f mlx_vlm_train_launch.py": "run/pgrep-train.txt",
+    "tail -c 65536 /Users/sample/ops/ft/demo-lora-v2/train.log": "run/train-log.txt",
+    "/bin/sh -c nc -z -G 2 omarchy 4002 >/dev/null 2>&1 && echo open": "run/gateway.txt"
+  },
+  "stream": {
+    "top -l 0 -s 3 -stats pid,mem,power": "stream/top.txt"
+  },
+  "http": {
+    "GET http://127.0.0.1:8091/v1/models": {
+      "body": "http/casey-models.txt"
+    },
+    "GET http://127.0.0.1:8000/v1/models/status": {
+      "body": "http/omlx-status.txt"
+    }
+  },
+  "files": {
+    "/Users/sample/Trading/paper-trader-agent/journal/agent_orders_20260504.jsonl": "files/v1-journal.jsonl",
+    "/Users/sample/Trading/paper-trader-agent-v2/journal/agent_orders_v2_20260504.jsonl": "files/v2-journal.jsonl"
+  }
+}

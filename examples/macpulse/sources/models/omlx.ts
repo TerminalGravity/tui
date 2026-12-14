@@ -65,28 +65,37 @@ async function omlxGet(url: string, key: string) {
   return reply.body
 }
 
-async function sampleOmlx() {
+interface OmlxStatus {
+  model_count?: number
+  current_model_memory?: number
+  final_ceiling?: number
+  models?: {
+    id: string
+    model_path?: string
+    loaded?: boolean
+    is_loading?: boolean
+    estimated_size?: number
+    actual_size?: number | null
+    engine_type?: string
+    model_type?: string
+    config_model_type?: string
+    model_context_length?: number
+    max_context_window?: number
+    pinned?: boolean
+    last_access?: number | null
+  }[]
+}
+
+/** What oMLX has loaded and how much memory it holds, or null when it doesn't say. */
+async function omlxStatus() {
   const settings = omlxSettings()
   const endpoint = omlxEndpoint(settings)
   const key = await omlxApiKey(settings)
-  const status = json<{
-    model_count?: number
-    models?: {
-      id: string
-      model_path?: string
-      loaded?: boolean
-      is_loading?: boolean
-      estimated_size?: number
-      actual_size?: number | null
-      engine_type?: string
-      model_type?: string
-      config_model_type?: string
-      model_context_length?: number
-      max_context_window?: number
-      pinned?: boolean
-      last_access?: number | null
-    }[]
-  }>(await omlxGet(`${endpoint}/v1/models/status`, key))
+  return { endpoint, status: json<OmlxStatus>(await omlxGet(`${endpoint}/v1/models/status`, key)) }
+}
+
+async function sampleOmlx() {
+  const { endpoint, status } = await omlxStatus()
   if (!status?.models) {
     // Up but not answering, or wanting the API key: it's running, just not saying what.
     const model = models.get("omlx:") ?? newModel("omlx:", "MLX", "oMLX", "oMLX server")
@@ -141,4 +150,4 @@ const omlxAdapter: EngineAdapter = {
   },
 }
 
-export { omlx, omlxAdapter, sampleOmlx }
+export { omlx, omlxAdapter, omlxStatus, sampleOmlx }

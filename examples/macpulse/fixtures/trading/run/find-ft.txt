@@ -1,0 +1,2 @@
+1777800000:4000:/Users/sample/ops/ft/demo-lora-v1/train.log
+1777910000:6000:/Users/sample/ops/ft/demo-lora-v2/train.log

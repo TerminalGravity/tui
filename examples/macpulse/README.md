@@ -42,12 +42,13 @@ Sources sample the Mac and write what they find into shared state. Panels read t
 - `speed.ts` saves each finished run's speed and compares the current speed with the model's history.
 - `cloud.ts` reads Claude Code and Codex session logs; its panel is off for now.
 - `trouble.ts` decides when to warn, and what to suggest.
+- `trading.ts` follows the paper-trading agents, read only: their launchd jobs, today's journals read as they grow, the Casey LoRA and oMLX servers they ask, the newest fine-tune's `train.log`, and a TCP connect to the paper gateway's port. It never places an order or speaks the broker's protocol.
 
 `ui/` draws:
 
 - `view.ts` lays out the panels and glides the shown values toward the sampled ones.
 - `widgets.ts` draws a panel's box, a label and a meter row.
-- `cpu.ts`, `gpu.ts`, `memory.ts`, `power.ts`, `thermals.ts`, `network.ts`, `apps.ts`, `models.ts`, `cloud.ts` and `aura.ts` each draw one panel.
+- `cpu.ts`, `gpu.ts`, `memory.ts`, `power.ts`, `thermals.ts`, `network.ts`, `apps.ts`, `models.ts`, `cloud.ts`, `trading.ts` and `aura.ts` each draw one panel. The trading panel takes the top of the aura's column while an agent's job is loaded or has a journal today, and `t` hides it.
 - `trouble.ts` draws the warning banner, `header.ts` the top line and `footer.ts` the key hints.
 - `facts.ts` works out the facts the aura panel shows, and `keys.ts` handles keys.
 
@@ -64,6 +65,8 @@ Add `MACPULSE_SNAPSHOT=1` to print one screen as text after six and a half secon
 ```sh
 MACPULSE_SNAPSHOT=1 MACPULSE_FIXTURE=examples/macpulse/fixtures/demo COLUMNS=200 LINES=56 node examples/macpulse.ts
 ```
+
+The `trading` fixture shows the trading panel: one agent trading, one stopped and blocked after a reconcile mismatch with a position open, both model servers up and a fine-tune running.
 
 The demo is a made-up Mac. A llama.cpp model is served by Unsloth Studio, two containers started by a benchmark app call it through Studio, one of them making progress and one stalled, and an idle Ollama model is loaded. Docker's VM runs alongside, and the chip is throttling for heat.
 

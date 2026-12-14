@@ -1,0 +1,5 @@
+PID	Status	Label
+501	0	com.apple.example
+7101	0	com.tgv.paper-trader.agent-orders
+-	0	com.tgv.paper-trader.agent-orders-v2
+7300	0	com.tgv.qwen-casey-lora

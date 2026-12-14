@@ -438,3 +438,103 @@ test("macpulse draws the tracing fixture's screen, cell for cell", () => {
   assert.equal(result.stderr, "")
   assert.equal(result.stdout, readFileSync(join(tracing, "screen.txt"), "utf8"))
 })
+
+// Trading, against the trading fixture: two paper agents, one blocked after a reconcile mismatch
+// with a position open, their model servers and a fine-tune in progress.
+const trading = await import("../../../examples/macpulse/sources/trading.ts")
+
+function journalLine(event: Record<string, unknown>) {
+  return `${JSON.stringify(event)}\n`
+}
+
+test("a journal folds into state, a line still being written waits for the rest", () => {
+  const agent = trading.newAgent("label", "name", "/nowhere", "agent_orders_")
+  trading.applyText(
+    agent,
+    journalLine({
+      kind: "agent_session_start",
+      identity: { trading_enabled: false, blocked_reason: "reconcile_failed" },
+    }) +
+      journalLine({
+        kind: "order_filled",
+        order_kind: "entry",
+        strike: 705,
+        right: "PUT",
+        fill_price: 1.3,
+      }) +
+      journalLine({ kind: "order_filled", order_kind: "exit", fill_price: 2.73 }) +
+      journalLine({ kind: "trade_closed", pnl_usd: 139.62 }) +
+      "not json\n" +
+      journalLine({ kind: "agent_model_error", failure: "transport: http 400" }) +
+      journalLine({ kind: "agent_cycle", latency_ms: 4436 }) +
+      '{"kind": "agent_reconcile_retry", "ok": tr',
+  )
+  assert.equal(agent.enabled, false)
+  assert.equal(agent.blocked, "reconcile_failed")
+  assert.equal(agent.entries, 1)
+  assert.equal(agent.exits, 1)
+  assert.deepEqual(agent.open, [])
+  assert.equal(agent.closed, 1)
+  assert.equal(agent.pnl, 139.62)
+  assert.equal(agent.errors, 1)
+  assert.equal(agent.latency, 4436)
+  trading.applyText(agent, "ue}\n")
+  assert.equal(agent.enabled, true, "a clean reconcile retry turns trading back on")
+  assert.equal(agent.blocked, "")
+  trading.applyText(agent, journalLine({ kind: "reconcile_mismatch" }))
+  assert.equal(agent.blocked, "reconcile_failed")
+})
+
+test("journals are named by New York's date, across daylight time", () => {
+  assert.equal(trading.easternDay(Date.UTC(2026, 11, 15, 4, 59)), "20261214")
+  assert.equal(trading.easternDay(Date.UTC(2026, 11, 15, 5, 0)), "20261215")
+  assert.equal(trading.easternDay(Date.UTC(2026, 6, 1, 3, 59)), "20260630")
+  assert.equal(trading.easternDay(Date.UTC(2026, 6, 1, 4, 0)), "20260701")
+})
+
+test("a fine-tune's progress comes from the last tqdm bar, its losses from the last reports", () => {
+  const found = trading.parseTrainLog(
+    "Training:   1%|  | 7/772 [07:37<13:35:53, 63.99s/it]\rTraining:   1%|  | 8/772 [08:39<13:24:55, 63.21s/it]\n" +
+      "optimizer_step=470, train_loss=0.10073, train_nll=0.10073\nval_loss=0.084729, val_nll=0.084729\n",
+  )
+  assert.equal(found.done, 8)
+  assert.equal(found.total, 772)
+  assert.equal(found.pace, 63.21)
+  assert.equal(found.eta, "13:24:55")
+  assert.equal(found.loss, 0.10073)
+  assert.equal(found.valLoss, 0.084729)
+  assert.equal(found.finished, false)
+  assert.equal(trading.parseTrainLog("-- train [full] done -> /x --").finished, true)
+})
+
+test("launchctl's listing gives each job's pid, 0 when it is loaded but not running", () => {
+  const listed = trading.launchJobs("PID\tStatus\tLabel\n71467\t0\tcom.tgv.a\n-\t1\tcom.tgv.b\n")
+  assert.equal(listed.get("com.tgv.a"), 71467)
+  assert.equal(listed.get("com.tgv.b"), 0)
+  assert.equal(listed.has("com.tgv.c"), false)
+})
+
+test("the gateway probe only ever touches the paper port", () => {
+  assert.equal(trading.GATEWAY_PORT, 4002)
+})
+
+test("the trading panel shows each agent, its servers and the newest fine-tune", () => {
+  const { lines, stderr } = snapshot("trading", { MACPULSE_FIXTURE_MISSES: "1" })
+  assert.ok(!/launchctl|8091|v1\/models\/status|train|nc -z|jsonl/.test(stderr), stderr)
+  const has = (part: string) => lines.some((line) => line.includes(part))
+  assert.ok(has("╭ Trading · paper · -$53.40 "))
+  assert.ok(has("v1 LoRA   ● up  trading on"))
+  assert.ok(has("11:55 hold No setup at this minute;"))
+  assert.ok(has("flat · 0 entries · 0 closed +$0.00"))
+  assert.ok(has("v2 8-bit  ○ stopped  BLOCKED reconcile_failed"))
+  assert.ok(has("open 503C @ 1.61 · 2 entries · 1 closed -$53.40 · 1 err"))
+  assert.ok(has("● casey lora :8091   ● oMLX 60 GB/64 GB Demo-30B"))
+  assert.ok(has("● omarchy paper :4002 reachable"))
+  assert.ok(has("demo-lora-v2 training 48/400 12% · loss 0.421"))
+  assert.ok(has(" t  hide trading "))
+})
+
+test("without trading on this Mac, the aura keeps its column", () => {
+  const { lines } = snapshot("demo")
+  assert.ok(!lines.some((line) => line.includes("Trading")))
+})
