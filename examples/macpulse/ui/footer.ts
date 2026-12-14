@@ -12,8 +12,8 @@ function drawFooter(frame: Frame, rect: Rect) {
     ["f", "next fact"],
     ["s", `sort apps: ${state.sortBy}`],
     ...(models.size > 1 ? [["m", "next model"] as [string, string]] : []),
-    ...(tradingActive()
-      ? [["t", trade.hidden ? "show trading" : "hide trading"] as [string, string]]
+    ...(tradingActive() || trade.page
+      ? [["t", trade.page ? "overview" : "trading page"] as [string, string]]
       : []),
     ...(showTrouble() ? [["x", "dismiss warning"] as [string, string]] : []),
   ]

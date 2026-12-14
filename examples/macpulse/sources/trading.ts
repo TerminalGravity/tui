@@ -11,13 +11,85 @@ interface Position {
   strike: number
   right: string
   fill: number
+  quantity: number
+  /** When it filled, HH:MM:SS in New York. */
+  at: string
+  reason: string
+  confidence: number
+  fee: number
+  /** The code-enforced exit plan: fractions of the fill, and a clock time. 0 and "" until journaled. */
+  stopPct: number
+  targetPct: number
+  timeExit: string
+  /** The newest bid the journal gives for this contract, and where it came from. NaN until one. */
+  mark: number
+  markAsk: number
+  markAt: string
+  markFrom: string
+  spy: number
 }
+
+interface Trade {
+  entryAt: string
+  exitAt: string
+  strike: number
+  right: string
+  entry: number
+  exit: number
+  why: string
+  fees: number
+  pnl: number
+}
+
+interface WorkingOrder {
+  id: number
+  side: string
+  tag: string
+  limit: number
+  why: string
+  status: string
+}
+
+interface Decision {
+  at: string
+  action: string
+  confidence: number
+}
+
+/** How many decisions an agent keeps for the page's strip. */
+const DECISIONS_KEPT = 96
 
 interface Agent {
   label: string
   name: string
   journalDir: string
   prefix: string
+  config: string
+  maxEntries: number
+  lossStop: number
+  model: string
+  gitSha: string
+  prompt: string
+  windowStart: string
+  windowEnd: string
+  entryCutoff: string
+  flatten: string
+  cycleSeconds: number
+  pdh: number
+  pdl: number
+  anchor: number
+  cycle: number
+  cycleAt: string
+  confidence: number
+  decisions: Decision[]
+  trades: Trade[]
+  working: WorkingOrder | null
+  fees: number
+  rejects: number
+  lastReject: string
+  foreign: number
+  strayFills: number
+  stranded: boolean
   loaded: boolean
   pid: number
   file: string
@@ -38,15 +110,42 @@ interface Agent {
   pnl: number
   errors: number
   lastError: string
+  errorAt: string
   latency: number
 }
 
-function newAgent(label: string, name: string, journalDir: string, prefix: string) {
+function newAgent(label: string, name: string, journalDir: string, prefix: string, config = "") {
   const agent: Agent = {
     label,
     name,
     journalDir,
     prefix,
+    config,
+    maxEntries: 0,
+    lossStop: 0,
+    model: "",
+    gitSha: "",
+    prompt: "",
+    windowStart: "",
+    windowEnd: "",
+    entryCutoff: "",
+    flatten: "",
+    cycleSeconds: 0,
+    pdh: Number.NaN,
+    pdl: Number.NaN,
+    anchor: Number.NaN,
+    cycle: 0,
+    cycleAt: "",
+    confidence: Number.NaN,
+    decisions: [],
+    trades: [],
+    working: null,
+    fees: 0,
+    rejects: 0,
+    lastReject: "",
+    foreign: 0,
+    strayFills: 0,
+    stranded: false,
     loaded: false,
     pid: 0,
     file: "",
@@ -67,6 +166,7 @@ function newAgent(label: string, name: string, journalDir: string, prefix: strin
     pnl: 0,
     errors: 0,
     lastError: "",
+    errorAt: "",
     latency: 0,
   }
   return agent
@@ -92,7 +192,49 @@ function resetDay(agent: Agent, file: string) {
   agent.pnl = 0
   agent.errors = 0
   agent.lastError = ""
+  agent.errorAt = ""
   agent.latency = 0
+  agent.model = ""
+  agent.gitSha = ""
+  agent.prompt = ""
+  agent.windowStart = ""
+  agent.windowEnd = ""
+  agent.entryCutoff = ""
+  agent.flatten = ""
+  agent.cycleSeconds = 0
+  agent.pdh = Number.NaN
+  agent.pdl = Number.NaN
+  agent.anchor = Number.NaN
+  agent.cycle = 0
+  agent.cycleAt = ""
+  agent.confidence = Number.NaN
+  agent.decisions = []
+  agent.trades = []
+  agent.working = null
+  agent.fees = 0
+  agent.rejects = 0
+  agent.lastReject = ""
+  agent.foreign = 0
+  agent.strayFills = 0
+  agent.stranded = false
+  readLimits(agent)
+}
+
+/** The day's entry cap and loss stop from the agent's config, read with each new journal. */
+function readLimits(agent: Agent) {
+  agent.maxEntries = 0
+  agent.lossStop = 0
+  if (!agent.config) {
+    return
+  }
+  const read = readFrom(agent.config, 0)
+  if (read.size < 0) {
+    return
+  }
+  const entries = read.text.match(/^\s*max_entries_per_session:\s*(\d+)/m)
+  const loss = read.text.match(/^\s*max_daily_realized_loss_usd:\s*([\d.]+)/m)
+  agent.maxEntries = Number(entries?.[1] ?? 0)
+  agent.lossStop = Number(loss?.[1] ?? 0)
 }
 
 const agents: Agent[] = [
@@ -101,12 +243,14 @@ const agents: Agent[] = [
     "v1 LoRA",
     `${mac.home}/Trading/paper-trader-agent/journal`,
     "agent_orders_",
+    `${mac.home}/Trading/paper-trader-agent/config.agent-orders.yaml`,
   ),
   newAgent(
     "com.tgv.paper-trader.agent-orders-v2",
     "v2 8-bit",
     `${mac.home}/Trading/paper-trader-agent-v2/journal`,
     "agent_orders_v2_",
+    `${mac.home}/Trading/paper-trader-agent-v2/config.agent-orders-v2.yaml`,
   ),
 ]
 
@@ -138,11 +282,49 @@ const training = {
   running: false,
 }
 
-const trade = { hidden: false }
+/** Which page is up: the overview with the trading panel, or the trading page. */
+const trade = { page: false }
 
 interface JournalEvent {
   kind?: string | null
-  identity?: { trading_enabled?: boolean | null; blocked_reason?: string | null } | null
+  identity?: {
+    trading_enabled?: boolean | null
+    blocked_reason?: string | null
+    model?: string | null
+    git_sha?: string | null
+    prompt_version?: string | null
+  } | null
+  window_start?: string | null
+  window_end?: string | null
+  entry_cutoff?: string | null
+  flatten_time?: string | null
+  cycle_interval_sec?: number | null
+  pdh?: number | null
+  pdl?: number | null
+  anchor?: number | null
+  cycle?: number | null
+  confidence?: number | null
+  quantity?: number | null
+  commission?: number | null
+  order_id?: number | null
+  tag?: string | null
+  limit?: number | null
+  status?: string | null
+  exit_reason?: string | null
+  stop_pct?: number | null
+  target_pct?: number | null
+  time_exit?: string | null
+  bid?: number | null
+  ask?: number | null
+  spy_last?: number | null
+  trigger?: string | null
+  foreign?: unknown[] | null
+  entry_time?: string | null
+  exit_time?: string | null
+  entry_fill_price?: number | null
+  exit_fill_price?: number | null
+  entry_commission?: number | null
+  exit_commission?: number | null
   ok?: boolean | null
   reason?: string | null
   action?: string | null
@@ -157,7 +339,31 @@ interface JournalEvent {
   failure?: string | null
 }
 
-/** Folds one journal line into what the panel shows. */
+/** HH:MM:SS from an event's own time, or the time part of its ISO stamp. */
+function clockOf(event: JournalEvent, iso?: string | null) {
+  return event.time_et || (iso ?? event.ts_et ?? "").slice(11, 19)
+}
+
+/** The open position a strike and right name, or the newest when the event names none. */
+function positionFor(agent: Agent, strike?: number | null, right?: string | null) {
+  for (let at = agent.open.length - 1; at >= 0; at--) {
+    const position = agent.open[at]
+    if (
+      position &&
+      (strike == null || position.strike === strike) &&
+      (!right || position.right === right)
+    ) {
+      return position
+    }
+  }
+  return undefined
+}
+
+function clean(value: string | null | undefined, room: number) {
+  return (value ?? "").replace(/\s+/g, " ").trim().slice(0, room)
+}
+
+/** Folds one journal line into what the panel and the page show. */
 function applyEvent(agent: Agent, line: string) {
   const event = json<JournalEvent>(line)
   if (!event?.kind) {
@@ -169,6 +375,27 @@ function applyEvent(agent: Agent, line: string) {
       agent.enabled = event.identity?.trading_enabled === true
       agent.blocked = agent.enabled ? "" : event.identity?.blocked_reason || "trading_disabled"
       agent.ended = ""
+      agent.model = (event.identity?.model ?? agent.model).split("/").pop() ?? ""
+      agent.gitSha = (event.identity?.git_sha ?? agent.gitSha).slice(0, 7)
+      agent.prompt = event.identity?.prompt_version ?? agent.prompt
+      agent.working = null
+      break
+    case "agent_plan":
+      agent.windowStart = event.window_start ?? ""
+      agent.windowEnd = event.window_end ?? ""
+      agent.entryCutoff = event.entry_cutoff ?? ""
+      agent.flatten = event.flatten_time ?? ""
+      agent.cycleSeconds = event.cycle_interval_sec ?? 0
+      break
+    case "agent_data_gate":
+      agent.pdh = event.pdh ?? Number.NaN
+      agent.pdl = event.pdl ?? Number.NaN
+      break
+    case "agent_pool":
+      agent.anchor = event.anchor ?? Number.NaN
+      break
+    case "reconcile":
+      agent.foreign = event.foreign?.length ?? 0
       break
     case "reconcile_mismatch":
       agent.enabled = false
@@ -183,34 +410,123 @@ function applyEvent(agent: Agent, line: string) {
     case "session_end":
       agent.ended = event.reason || "ended"
       break
+    case "agent_position_stranded":
+      agent.stranded = true
+      break
     case "agent_decision":
-      agent.decisionAt = event.time_et || (event.ts_et ?? "").slice(11, 19)
+      agent.decisionAt = clockOf(event)
       agent.action = event.action ?? ""
-      agent.reason = (event.reason ?? "").replace(/\s+/g, " ").trim().slice(0, 80)
+      agent.reason = clean(event.reason, 400)
+      agent.confidence = event.confidence ?? Number.NaN
+      agent.decisions.push({
+        at: agent.decisionAt,
+        action: agent.action,
+        confidence: agent.confidence,
+      })
+      if (agent.decisions.length > DECISIONS_KEPT) {
+        agent.decisions.shift()
+      }
       break
     case "agent_cycle":
       agent.latency = event.latency_ms ?? 0
+      agent.cycle = event.cycle ?? agent.cycle + 1
+      agent.cycleAt = clockOf(event)
+      break
+    case "agent_guard_reject":
+      agent.rejects++
+      agent.lastReject = clean(event.reason, 60)
+      break
+    case "fill_unexpected":
+      agent.strayFills++
+      break
+    case "order_submitted":
+      agent.working = {
+        id: event.order_id ?? 0,
+        side: event.action ?? "",
+        tag: event.tag ?? "",
+        limit: event.limit ?? Number.NaN,
+        why: event.exit_reason ?? "",
+        status: "submitted",
+      }
+      break
+    case "order_state":
+      if (agent.working && agent.working.id === event.order_id) {
+        agent.working.status = event.status ?? agent.working.status
+        if (/^(Cancelled|ApiCancelled|Inactive)$/.test(agent.working.status)) {
+          agent.working = null
+        }
+      }
       break
     case "order_filled":
+      agent.fees += event.commission ?? 0
+      if (agent.working && agent.working.id === event.order_id) {
+        agent.working = null
+      }
       if (event.order_kind === "entry") {
         agent.entries++
         agent.open.push({
           strike: event.strike ?? 0,
           right: event.right ?? "",
           fill: event.fill_price ?? 0,
+          quantity: event.quantity ?? 1,
+          at: clockOf(event),
+          reason: clean(event.reason, 400),
+          confidence: event.confidence ?? Number.NaN,
+          fee: event.commission ?? 0,
+          stopPct: 0,
+          targetPct: 0,
+          timeExit: "",
+          mark: Number.NaN,
+          markAsk: Number.NaN,
+          markAt: "",
+          markFrom: "",
+          spy: Number.NaN,
         })
       } else if (event.order_kind === "exit") {
         agent.exits++
         agent.open.shift()
       }
       break
+    case "agent_exit_plan": {
+      const position = positionFor(agent, event.strike, event.right)
+      if (position) {
+        position.stopPct = event.stop_pct ?? 0
+        position.targetPct = event.target_pct ?? 0
+        position.timeExit = event.time_exit ?? ""
+      }
+      break
+    }
+    case "agent_exit_plan_trigger":
+    case "agent_position_mark": {
+      const position = positionFor(agent, event.strike, event.right)
+      if (position && event.bid != null) {
+        position.mark = event.bid
+        position.markAsk = event.ask ?? Number.NaN
+        position.markAt = clockOf(event)
+        position.markFrom = event.kind === "agent_position_mark" ? "" : event.trigger || "exit"
+        position.spy = event.spy_last ?? position.spy
+      }
+      break
+    }
     case "trade_closed":
       agent.closed++
       agent.pnl += event.pnl_usd ?? 0
+      agent.trades.push({
+        entryAt: (event.entry_time ?? "").slice(11, 19),
+        exitAt: (event.exit_time ?? event.ts_et ?? "").slice(11, 19),
+        strike: event.strike ?? 0,
+        right: event.right ?? "",
+        entry: event.entry_fill_price ?? Number.NaN,
+        exit: event.exit_fill_price ?? Number.NaN,
+        why: event.exit_reason ?? "",
+        fees: (event.entry_commission ?? 0) + (event.exit_commission ?? 0),
+        pnl: event.pnl_usd ?? 0,
+      })
       break
     case "agent_model_error":
       agent.errors++
-      agent.lastError = (event.failure ?? "").replace(/\s+/g, " ").slice(0, 80)
+      agent.lastError = clean((event.failure ?? "").replace(/b?'?\{"error":\{"message":"/, ""), 160)
+      agent.errorAt = clockOf(event)
       break
     default:
       break
@@ -234,14 +550,34 @@ function sundayFrom(year: number, month: number, day: number) {
   return day + ((7 - weekday) % 7)
 }
 
-/** New York's date as YYYYMMDD, which names the journals: daylight time from the second Sunday of March to the first of November. */
-function easternDay(ms: number) {
+/** New York's wall clock as a UTC date: daylight time from the second Sunday of March to the first of November. */
+function eastern(ms: number) {
   const year = new Date(ms).getUTCFullYear()
   const start = Date.UTC(year, 2, sundayFrom(year, 2, 8), 7)
   const end = Date.UTC(year, 10, sundayFrom(year, 10, 1), 6)
   const offset = ms >= start && ms < end ? -4 : -5
-  const date = new Date(ms + offset * 3600000)
+  return new Date(ms + offset * 3600000)
+}
+
+/** New York's date as YYYYMMDD, which names the journals. */
+function easternDay(ms: number) {
+  const date = eastern(ms)
   return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}`
+}
+
+/** Seconds since midnight in New York. */
+function easternSeconds(ms: number) {
+  const date = eastern(ms)
+  return date.getUTCHours() * 3600 + date.getUTCMinutes() * 60 + date.getUTCSeconds()
+}
+
+/** "HH:MM" or "HH:MM:SS" as seconds since midnight; NaN for anything else. */
+function clockSeconds(value: string) {
+  const match = value.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/)
+  if (!match) {
+    return Number.NaN
+  }
+  return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] ?? 0)
 }
 
 function readJournal(agent: Agent) {
@@ -404,16 +740,20 @@ export {
   type Agent,
   agents,
   applyText,
+  clockSeconds,
   easternDay,
+  easternSeconds,
   GATEWAY_HOST,
   GATEWAY_PORT,
   launchJobs,
   newAgent,
   parseTrainLog,
+  type Position,
   sampleGateway,
   sampleTraining,
   sampleTrading,
   servers,
+  type Trade,
   trade,
   tradingActive,
   training,

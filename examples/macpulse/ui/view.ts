@@ -16,6 +16,7 @@ import { drawNetwork } from "./network.ts"
 import { drawPower } from "./power.ts"
 import { drawThermals } from "./thermals.ts"
 import { drawTrading, TRADING_ROWS } from "./trading.ts"
+import { drawTradingPage } from "./trading-page.ts"
 import { drawTrouble } from "./trouble.ts"
 
 function view(frame: Frame) {
@@ -27,6 +28,20 @@ function view(frame: Frame) {
   for (let core = 0; core < shown.cores.length; core++) {
     const target = state.cores[core] ?? 0
     shown.cores[core] = (shown.cores[core] ?? 0) + (target - (shown.cores[core] ?? 0)) * glide
+  }
+
+  if (trade.page) {
+    const [header, page, footer] = split(frame.rect, "rows", [1, -1, 1])
+    if (header) {
+      drawHeader(frame, header)
+    }
+    if (page) {
+      drawTradingPage(frame, page)
+    }
+    if (footer) {
+      drawFooter(frame, footer)
+    }
+    return
   }
 
   const warning = showTrouble()
@@ -67,7 +82,7 @@ function view(frame: Frame) {
       drawProcesses(frame, procs)
       drawModels(frame, modelArea)
       // The cloud panel is off for now, so the aura keeps the whole column, or what trading leaves.
-      if (!trade.hidden && tradingActive()) {
+      if (tradingActive()) {
         const [trading, rest] = split(aura, "rows", [Math.min(TRADING_ROWS, aura.rows), -1])
         if (trading) {
           drawTrading(frame, trading)

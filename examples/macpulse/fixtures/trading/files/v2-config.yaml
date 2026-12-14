@@ -1,0 +1,5 @@
+risk:
+  max_trade_risk_usd: 300.0
+  max_daily_realized_loss_usd: 300.0
+  max_open_positions: 1
+  max_entries_per_session: 5
