@@ -189,4 +189,4 @@ function drawTrading(frame: Frame, rect: Rect) {
   }
 }
 
-export { drawTrading, TRADING_ROWS }
+export { drawServers, drawTraining, drawTrading, money, TRADING_ROWS }

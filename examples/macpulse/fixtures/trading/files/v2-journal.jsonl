@@ -1,10 +1,19 @@
-{"kind": "agent_session_start", "session": "s", "ts_et": "2026-05-04T09:40:00.0-04:00", "identity": {"trading_enabled": true, "blocked_reason": null}}
-{"kind": "order_filled", "session": "s", "ts_et": "2026-05-04T10:15:00.0-04:00", "order_kind": "entry", "strike": 505.0, "right": "PUT", "fill_price": 1.3}
-{"kind": "order_filled", "session": "s", "ts_et": "2026-05-04T10:20:00.0-04:00", "order_kind": "exit", "fill_price": 0.8}
-{"kind": "trade_closed", "session": "s", "ts_et": "2026-05-04T10:20:01.0-04:00", "pnl_usd": -53.4}
+{"kind": "agent_session_start", "session": "s", "ts_et": "2026-05-04T09:40:00.0-04:00", "identity": {"trading_enabled": true, "blocked_reason": null, "model": "Demo-30B", "git_sha": "0123abcdef", "prompt_version": "agent-prompt-v2"}}
+{"session": "s", "kind": "agent_plan", "ts_et": "2026-05-04T09:40:00.2-04:00", "window_start": "09:45", "window_end": "15:15", "entry_cutoff": "15:00", "flatten_time": "15:30", "cycle_interval_sec": 300.0}
+{"session": "s", "kind": "agent_data_gate", "ts_et": "2026-05-04T09:40:00.3-04:00", "pdh": 506.12, "pdl": 499.4}
+{"session": "s", "kind": "agent_pool", "ts_et": "2026-05-04T09:45:01.0-04:00", "anchor": 503.0, "strikes": []}
+{"session": "s", "kind": "reconcile", "ts_et": "2026-05-04T09:40:00.1-04:00", "drift": [], "foreign": [{"item": "position"}, {"item": "position"}]}
+{"kind": "order_filled", "session": "s", "ts_et": "2026-05-04T10:15:00.0-04:00", "order_kind": "entry", "strike": 505.0, "right": "PUT", "fill_price": 1.3, "quantity": 1, "commission": 1.05, "order_id": 3, "time_et": "10:15:00", "confidence": 0.5, "reason": "Fade of the failed push through PDH."}
+{"session": "s", "kind": "agent_exit_plan_trigger", "ts_et": "2026-05-04T10:19:58.0-04:00", "strike": 505.0, "right": "PUT", "bid": 0.82, "entry_fill": 1.3, "trigger": "stop"}
+{"kind": "order_filled", "session": "s", "ts_et": "2026-05-04T10:20:00.0-04:00", "order_kind": "exit", "fill_price": 0.8, "commission": 1.05, "order_id": 4, "time_et": "10:20:00", "exit_reason": "exit_plan_stop"}
+{"kind": "trade_closed", "session": "s", "ts_et": "2026-05-04T10:20:01.0-04:00", "pnl_usd": -53.4, "strike": 505.0, "right": "PUT", "entry_fill_price": 1.3, "exit_fill_price": 0.8, "entry_time": "2026-05-04T10:15:00.0-04:00", "exit_time": "2026-05-04T10:20:00.0-04:00", "exit_reason": "exit_plan_stop", "entry_commission": 1.05, "exit_commission": 1.05}
 {"kind": "agent_model_error", "session": "s", "ts_et": "2026-05-04T10:44:17.0-04:00", "failure": "transport: http 400: prefill memory guard rejected this prompt"}
-{"kind": "order_filled", "session": "s", "ts_et": "2026-05-04T11:40:00.0-04:00", "order_kind": "entry", "strike": 503.0, "right": "CALL", "fill_price": 1.61}
+{"kind": "order_filled", "session": "s", "ts_et": "2026-05-04T11:40:00.0-04:00", "order_kind": "entry", "strike": 503.0, "right": "CALL", "fill_price": 1.61, "quantity": 1, "commission": 1.05, "order_id": 5, "time_et": "11:40:00", "confidence": 0.55, "reason": "Reclaim of VWAP with the opening range high in reach; calls for continuation toward PDH 506.12."}
+{"session": "s", "kind": "agent_exit_plan", "ts_et": "2026-05-04T11:40:00.1-04:00", "strike": 503.0, "right": "CALL", "entry_fill": 1.61, "stop_pct": 0.35, "target_pct": 0.5, "time_exit": "14:45", "activated": true}
 {"kind": "reconcile_mismatch", "session": "s", "ts_et": "2026-05-04T11:52:18.0-04:00", "reasons": ["position not explained by journal"]}
-{"kind": "agent_cycle", "session": "s", "ts_et": "2026-05-04T11:56:00.0-04:00", "latency_ms": 4436.0, "time_et": "11:56:00"}
+{"session": "s", "kind": "agent_guard_reject", "ts_et": "2026-05-04T11:52:31.0-04:00", "action": "buy_put", "reason": "reconcile_failed"}
+{"session": "s", "kind": "fill_unexpected", "ts_et": "2026-05-04T11:53:00.0-04:00", "action": "SELL", "price": 2.2, "quantity": 1}
+{"kind": "agent_cycle", "session": "s", "ts_et": "2026-05-04T11:56:00.0-04:00", "latency_ms": 4436.0, "time_et": "11:56:00", "cycle": 24}
 {"kind": "agent_decision", "session": "s", "ts_et": "2026-05-04T11:56:00.1-04:00", "action": "buy_put", "time_et": "11:56:00", "reason": "Bear regime; rejected the retest.", "strike": null, "exit_plan": null, "confidence": 0.3}
+{"session": "s", "kind": "agent_position_mark", "ts_et": "2026-05-04T11:56:00.2-04:00", "time_et": "11:56:00", "strike": 503.0, "right": "CALL", "bid": 1.94, "ask": 1.98, "spy_last": 503.87}
 {"kind": "trade_closed", "pnl_usd": 99

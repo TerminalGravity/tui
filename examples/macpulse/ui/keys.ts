@@ -28,8 +28,12 @@ const keys = (key: Key) => {
     fact.skip = true
     return true
   }
-  if (matchesShortcut(key, "t") && tradingActive()) {
-    trade.hidden = !trade.hidden
+  if (matchesShortcut(key, "t") && (tradingActive() || trade.page)) {
+    trade.page = !trade.page
+    return true
+  }
+  if (matchesShortcut(key, "escape") && trade.page) {
+    trade.page = false
     return true
   }
   if (matchesShortcut(key, "x") && showTrouble()) {

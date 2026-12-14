@@ -35,6 +35,7 @@
   },
   "files": {
     "/Users/sample/Trading/paper-trader-agent/journal/agent_orders_20260504.jsonl": "files/v1-journal.jsonl",
-    "/Users/sample/Trading/paper-trader-agent-v2/journal/agent_orders_v2_20260504.jsonl": "files/v2-journal.jsonl"
+    "/Users/sample/Trading/paper-trader-agent-v2/journal/agent_orders_v2_20260504.jsonl": "files/v2-journal.jsonl",
+    "/Users/sample/Trading/paper-trader-agent-v2/config.agent-orders-v2.yaml": "files/v2-config.yaml"
   }
 }

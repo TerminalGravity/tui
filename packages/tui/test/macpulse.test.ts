@@ -531,7 +531,139 @@ test("the trading panel shows each agent, its servers and the newest fine-tune",
   assert.ok(has("● casey lora :8091   ● oMLX 60 GB/64 GB Demo-30B"))
   assert.ok(has("● omarchy paper :4002 reachable"))
   assert.ok(has("demo-lora-v2 training 48/400 12% · loss 0.421"))
-  assert.ok(has(" t  hide trading "))
+  assert.ok(has(" t  trading page "))
+})
+
+test("t opens the trading page: the session, each agent's position, trades and issues", () => {
+  const { lines, stderr } = snapshot("trading", {
+    MACPULSE_FIXTURE_MISSES: "1",
+    MACPULSE_PRESS: "t",
+  })
+  assert.ok(!/jsonl|yaml/.test(stderr), stderr)
+  const has = (part: string) => lines.some((line) => line.includes(part))
+  assert.ok(has("ET 12:00:06  in window 09:45–15:15  entries close 15:00 in 2h59m"))
+  assert.ok(has("1 open · day -$53.40"))
+  assert.ok(has("╭ v2 8-bit · BLOCKED reconcile_failed · -$53.40 "))
+  assert.ok(has("Demo-30B · agent-prompt-v2 · 0123abc"))
+  assert.ok(has("PDH 506.12 · PDL 499.40 · strikes around 503"))
+  assert.ok(has("OPEN SPY 503C 0DTE ×1  long call · in 11:40:00 · held 20m06s"))
+  assert.ok(has("fill 1.61 ($161 + $1.05 fee)  conf 0.55"))
+  assert.ok(has("stop 1.05 ─"))
+  assert.ok(has("● 2.42 target") || has("─ 2.42 target"))
+  assert.ok(has("mark 1.94×1.98 +$33.00 (+20.5%) SPY 503.87 · as of 11:56:00 (4m06s ago)"))
+  assert.ok(has("time exit 14:45 in 2h44m · flatten 15:30 in 3h29m"))
+  assert.ok(has("thesis Reclaim of VWAP"))
+  assert.ok(has("TODAY  entries 2/5 · 1 closed · 0W 1L · fees $3.15 · loss stop -$300"))
+  assert.ok(has("18% of the daily loss stop used"))
+  assert.ok(has("10:15→10:20 505P  1.30→0.80  5m00s  stop"))
+  assert.ok(has("1 guard reject · last reconcile_failed"))
+  assert.ok(has("shared account: 2 positions not this agent's · 1 fill from other clients"))
+  assert.ok(has("╭ Plumbing "))
+  assert.ok(has(" t  overview "))
+  assert.ok(!has("╭ CPU"), "the page takes the whole screen")
+})
+
+test("open positions take their exit plan, marks and working exit from the journal", () => {
+  const agent = trading.newAgent("label", "name", "/nowhere", "agent_orders_")
+  trading.applyText(
+    agent,
+    journalLine({
+      kind: "agent_plan",
+      entry_cutoff: "15:00",
+      flatten_time: "15:30",
+      cycle_interval_sec: 300,
+    }) +
+      journalLine({
+        kind: "order_filled",
+        order_kind: "entry",
+        order_id: 7,
+        strike: 702,
+        right: "PUT",
+        fill_price: 2.16,
+        commission: 0.83,
+        time_et: "12:22:23",
+        reason: "Bounce into the broken PDL.",
+        confidence: 0.55,
+      }) +
+      journalLine({
+        kind: "agent_exit_plan",
+        strike: 702,
+        right: "PUT",
+        stop_pct: 0.35,
+        target_pct: 0.5,
+        time_exit: "14:45",
+      }) +
+      journalLine({
+        kind: "agent_position_mark",
+        strike: 702,
+        right: "PUT",
+        bid: 3.1,
+        ask: 3.14,
+        spy_last: 699.8,
+        time_et: "12:27:26",
+      }) +
+      journalLine({
+        kind: "agent_exit_plan_trigger",
+        strike: 702,
+        right: "PUT",
+        bid: 3.28,
+        trigger: "target",
+        ts_et: "2026-12-14T12:28:26.8-05:00",
+      }) +
+      journalLine({
+        kind: "order_submitted",
+        order_id: 8,
+        action: "SELL",
+        tag: "exit",
+        limit: 3.27,
+        exit_reason: "exit_plan_target",
+      }) +
+      journalLine({ kind: "order_state", order_id: 8, status: "PreSubmitted" }) +
+      journalLine({ kind: "agent_guard_reject", reason: "position_open" }) +
+      journalLine({ kind: "reconcile", foreign: [{}, {}, {}] }),
+  )
+  const position = agent.open[0]
+  assert.ok(position)
+  assert.equal(position.stopPct, 0.35)
+  assert.equal(position.targetPct, 0.5)
+  assert.equal(position.timeExit, "14:45")
+  assert.equal(position.mark, 3.28, "the newest bid wins")
+  assert.equal(position.markFrom, "target")
+  assert.equal(position.markAt, "12:28:26")
+  assert.equal(position.spy, 699.8)
+  assert.equal(agent.working?.status, "PreSubmitted")
+  assert.equal(agent.working?.limit, 3.27)
+  assert.equal(agent.rejects, 1)
+  assert.equal(agent.foreign, 3)
+  trading.applyText(
+    agent,
+    journalLine({
+      kind: "order_filled",
+      order_kind: "exit",
+      order_id: 8,
+      fill_price: 3.28,
+      commission: 0.54,
+    }) +
+      journalLine({
+        kind: "trade_closed",
+        strike: 702,
+        right: "PUT",
+        entry_fill_price: 2.16,
+        exit_fill_price: 3.28,
+        entry_time: "2026-12-14T12:22:23.2-05:00",
+        exit_time: "2026-12-14T12:28:38.5-05:00",
+        exit_reason: "exit_plan_target",
+        pnl_usd: 110.63,
+      }),
+  )
+  assert.deepEqual(agent.open, [])
+  assert.equal(agent.working, null)
+  assert.equal(agent.trades[0]?.exitAt, "12:28:38")
+  assert.equal(agent.trades[0]?.pnl, 110.63)
+  assert.equal(Math.round(agent.fees * 100), 137)
+  assert.equal(trading.clockSeconds("15:30"), 55800)
+  assert.ok(Number.isNaN(trading.clockSeconds("soon")))
+  assert.equal(trading.easternSeconds(Date.UTC(2026, 11, 14, 17, 30, 5)), 12 * 3600 + 30 * 60 + 5)
 })
 
 test("without trading on this Mac, the aura keeps its column", () => {
